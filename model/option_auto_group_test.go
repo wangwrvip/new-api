@@ -25,3 +25,14 @@ func TestValidateOptionValueRejectsSystemTaskRetentionBelowOneDay(t *testing.T) 
 	require.NoError(t, validateOptionValue("system_task_setting.retention_days", "1"))
 	require.NoError(t, validateOptionValue("system_task_setting.retention_days", "30"))
 }
+
+func TestValidateOptionValueChecksModelWeeklyShareWarnPercent(t *testing.T) {
+	for _, value := range []string{"", "0", "100", "-1", "1.5", "abc"} {
+		t.Run(value, func(t *testing.T) {
+			assert.Error(t, validateOptionValue("ModelWeeklyShareWarnPercent", value))
+		})
+	}
+	require.NoError(t, validateOptionValue("ModelWeeklyShareWarnPercent", "1"))
+	require.NoError(t, validateOptionValue("ModelWeeklyShareWarnPercent", "80"))
+	require.NoError(t, validateOptionValue("ModelWeeklyShareWarnPercent", "99"))
+}
