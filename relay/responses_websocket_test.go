@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,12 +23,15 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // normalizeResponsesWSTestMessage runs the read-loop envelope parse followed by
@@ -772,4 +776,77 @@ func TestResponsesWSErrorAttribution(t *testing.T) {
 			assert.Equal(t, tc.controlError, controlError)
 		})
 	}
+}
+
+func setupResponsesWSWeeklyShareTest(t *testing.T) {
+	t.Helper()
+	require.NoError(t, i18n.Init())
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	previousRedis := common.RedisEnabled
+	previousLogConsume := common.LogConsumeEnabled
+	previousEnabled := setting.GetModelWeeklyShareEnabled()
+	previousWarn := setting.GetModelWeeklyShareWarnPercent()
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := database.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, database.AutoMigrate(&model.Log{}, &model.UserSubscription{}, &model.Model{}))
+	model.DB, model.LOG_DB = database, database
+	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	common.RedisEnabled = false
+	common.LogConsumeEnabled = true
+	require.NoError(t, setting.UpdateModelWeeklyShareWarnPercent("80"))
+	service.ResetModelWeeklyShareCaches()
+	t.Cleanup(func() {
+		service.ResetModelWeeklyShareCaches()
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		common.SetDatabaseTypes(previousMain, previousLog)
+		common.RedisEnabled = previousRedis
+		common.LogConsumeEnabled = previousLogConsume
+		setting.SetModelWeeklyShareEnabled(previousEnabled)
+		require.NoError(t, setting.UpdateModelWeeklyShareWarnPercent(strconv.Itoa(previousWarn)))
+		require.NoError(t, sqlDB.Close())
+	})
+	now := common.GetTimestamp()
+	require.NoError(t, database.Create(&model.Model{ModelName: "ws-model", WeeklySharePercent: 60, Status: 1}).Error)
+	require.NoError(t, database.Create(&model.UserSubscription{UserId: 1, AmountTotal: 100000, Status: "active", EndTime: now + 3600}).Error)
+}
+
+func TestCheckResponsesWSModelWeeklyShare(t *testing.T) {
+	setupResponsesWSWeeklyShareTest(t)
+	require.NoError(t, model.DB.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "ws-model", Quota: 60001, CreatedAt: common.GetTimestamp()}).Error)
+	setting.SetModelWeeklyShareEnabled(true)
+	service.ResetModelWeeklyShareCaches()
+
+	requestFor := func(body string) *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Set("id", 1)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Request.Header.Set("Accept-Language", "zh-CN")
+		return c
+	}
+	apiErr := checkResponsesWSModelWeeklyShare(requestFor(`{"model":"ws-model","tools":[{"type":"function","name":"t"}]}`), "ws-model")
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
+	assert.Equal(t, types.ErrorCode("model_weekly_share_exceeded"), apiErr.GetErrorCode())
+	assert.False(t, service.ShouldRetryRelayError(requestFor(`{}`), apiErr, 2))
+	assert.Contains(t, apiErr.Error(), "ws-model")
+
+	// Warn line: background body does not consume the reminder, then main loop warns once, then allows.
+	setupResponsesWSWeeklyShareTest(t)
+	require.NoError(t, model.DB.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "ws-model", Quota: 48000, CreatedAt: common.GetTimestamp()}).Error)
+	setting.SetModelWeeklyShareEnabled(true)
+	service.ResetModelWeeklyShareCaches()
+	assert.Nil(t, checkResponsesWSModelWeeklyShare(requestFor(`{"model":"ws-model"}`), "ws-model"))
+	warnErr := checkResponsesWSModelWeeklyShare(requestFor(`{"model":"ws-model","tools":[{"type":"function","name":"t"}]}`), "ws-model")
+	require.NotNil(t, warnErr)
+	assert.Equal(t, types.ErrorCode("model_weekly_share_warning"), warnErr.GetErrorCode())
+	assert.Nil(t, checkResponsesWSModelWeeklyShare(requestFor(`{"model":"ws-model","tools":[{"type":"function","name":"t"}]}`), "ws-model"))
+
+	setting.SetModelWeeklyShareEnabled(false)
+	service.ResetModelWeeklyShareCaches()
+	assert.Nil(t, checkResponsesWSModelWeeklyShare(requestFor(`{"model":"ws-model","tools":[{"type":"function","name":"t"}]}`), "ws-model"))
 }

@@ -297,6 +297,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	if apiErr = checkResponsesWSModelAccess(c, modelName); apiErr != nil {
 		return apiErr
 	}
+	if apiErr = checkResponsesWSModelWeeklyShare(c, modelName); apiErr != nil {
+		return apiErr
+	}
 	service.GetChannelConstraints(c).AddFilter(appdto.ChannelFilter{Kind: appdto.FilterRequestPath, RequestPath: c.Request.URL.Path})
 
 	if s.lockedChannelID != 0 {
@@ -1064,6 +1067,18 @@ func buildResponsesWSErrorPayload(eventID, streamID string, apiErr *types.NewAPI
 // matching as the HTTP distributor. Unlike HTTP, it also runs for requests
 // pinned to a channel: the check is stricter there on purpose, because a
 // persistent connection keeps serving the model after the pin was resolved.
+// checkResponsesWSModelWeeklyShare applies the per-model weekly quota share
+// limit to a Responses WebSocket create event using the same decision logic as
+// the HTTP distributor.
+func checkResponsesWSModelWeeklyShare(c *gin.Context, modelName string) *types.NewAPIError {
+	resolvedModel := helper.ResolveBillingModelName(modelName)
+	decision := service.DecideModelWeeklyShare(c, c.GetInt("id"), resolvedModel, service.ModelWeeklyShareMainLoopRequest(c))
+	if decision.Outcome == service.WeeklyShareOutcomeAllow {
+		return nil
+	}
+	return types.NewErrorWithStatusCode(errors.New(service.ModelWeeklyShareMessage(c, decision)), types.ErrorCode(decision.Code), http.StatusForbidden, types.ErrOptionWithSkipRetry())
+}
+
 func checkResponsesWSModelAccess(c *gin.Context, modelName string) *types.NewAPIError {
 	if !common.GetContextKeyBool(c, appconstant.ContextKeyTokenModelLimitEnabled) {
 		return nil

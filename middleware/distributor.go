@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -69,6 +70,15 @@ func Distribute() func(c *gin.Context) {
 				}
 				if !TokenModelLimitAllows(tokenModelLimit, modelRequest.Model) {
 					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorTokenModelForbidden, map[string]any{"Model": modelRequest.Model}))
+					return
+				}
+			}
+
+			if modelRequest.Model != "" {
+				resolvedModel := helper.ResolveBillingModelName(modelRequest.Model)
+				decision := service.DecideModelWeeklyShare(c, c.GetInt("id"), resolvedModel, service.ModelWeeklyShareMainLoopRequest(c))
+				if decision.Outcome != service.WeeklyShareOutcomeAllow {
+					abortWithOpenAiMessage(c, http.StatusForbidden, service.ModelWeeklyShareMessage(c, decision), types.ErrorCode(decision.Code))
 					return
 				}
 			}

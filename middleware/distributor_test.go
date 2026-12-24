@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,10 +17,14 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 type streamedBodyStorage struct {
@@ -523,4 +528,157 @@ func TestSharedEndpointRebindsToBoundNewAPIExtension(t *testing.T) {
 	require.Nil(t, SetupContextForSelectedChannel(c, channel, "task-model"))
 	assert.Equal(t, "alpha", c.GetString("task_plugin_key"), "the first bound candidate executes regardless of the earlier pin")
 	assert.Equal(t, "alpha", c.MustGet(jsplugin.ContextKeyPinnedEndpoint).(jsplugin.PinnedEndpoint).Plugin.Meta.Key)
+}
+
+func setupModelWeeklyShareDistributionTest(t *testing.T) {
+	t.Helper()
+	require.NoError(t, i18n.Init())
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	previousRedis := common.RedisEnabled
+	previousMemory := common.MemoryCacheEnabled
+	previousRetryTimes := common.RetryTimes
+	previousLogConsume := common.LogConsumeEnabled
+	previousEnabled := setting.GetModelWeeklyShareEnabled()
+	previousWarn := setting.GetModelWeeklyShareWarnPercent()
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := database.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, database.AutoMigrate(&model.Log{}, &model.UserSubscription{}, &model.Model{}, &model.User{}, &model.Channel{}, &model.Ability{}))
+	model.DB, model.LOG_DB = database, database
+	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	common.RedisEnabled = false
+	common.MemoryCacheEnabled = true
+	common.RetryTimes = 0
+	common.LogConsumeEnabled = true
+	require.NoError(t, setting.UpdateModelWeeklyShareWarnPercent("80"))
+	service.ResetModelWeeklyShareCaches()
+	t.Cleanup(func() {
+		service.ResetModelWeeklyShareCaches()
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		if model.DB != nil && common.MemoryCacheEnabled {
+			model.InitChannelCache()
+		}
+		common.SetDatabaseTypes(previousMain, previousLog)
+		common.RedisEnabled = previousRedis
+		common.MemoryCacheEnabled = previousMemory
+		common.RetryTimes = previousRetryTimes
+		common.LogConsumeEnabled = previousLogConsume
+		setting.SetModelWeeklyShareEnabled(previousEnabled)
+		require.NoError(t, setting.UpdateModelWeeklyShareWarnPercent(strconv.Itoa(previousWarn)))
+		require.NoError(t, sqlDB.Close())
+	})
+	channel := model.Channel{Name: "weekly-share-channel", Type: constant.ChannelTypeOpenAI, Key: "sk-test", Status: common.ChannelStatusEnabled, Group: "default", Models: "share-model,other-model"}
+	require.NoError(t, database.Create(&channel).Error)
+	for _, modelName := range []string{"share-model", "other-model"} {
+		require.NoError(t, database.Create(&model.Ability{Group: "default", Model: modelName, ChannelId: channel.Id, Enabled: true, Weight: 1}).Error)
+	}
+	require.NoError(t, database.Create(&model.Model{ModelName: "share-model", WeeklySharePercent: 60, Status: 1}).Error)
+	now := common.GetTimestamp()
+	require.NoError(t, database.Create(&model.UserSubscription{UserId: 1, AmountTotal: 100000, Status: "active", EndTime: now + 3600}).Error)
+	model.InitChannelCache()
+}
+
+func runModelWeeklyShareRequest(t *testing.T, body string) (*httptest.ResponseRecorder, *int) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	downstream := 0
+	router := gin.New()
+	router.POST("/v1/chat/completions", func(c *gin.Context) {
+		c.Set("id", 1)
+		c.Set("username", "weekly-share-user")
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+	}, Distribute(), func(c *gin.Context) {
+		downstream++
+		c.Status(http.StatusOK)
+	})
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept-Language", "zh-CN")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	return recorder, &downstream
+}
+
+func TestDistributeModelWeeklyShare(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name            string
+		enabled         bool
+		spent           int64
+		body            string
+		repeat          int
+		wantStatus      int
+		wantCode        string
+		wantMessagePart string
+		wantDownstream  int
+	}{
+		{name: "over cap blocks", enabled: true, spent: 60001, body: `{"model":"share-model","messages":[]}`, wantStatus: http.StatusForbidden, wantCode: "model_weekly_share_exceeded", wantMessagePart: "60%", wantDownstream: 0},
+		{name: "background request does not consume warning then main loop warns", enabled: true, spent: 48000, body: `{"model":"share-model","messages":[]}`, repeat: 1, wantStatus: http.StatusOK, wantDownstream: 1},
+		{name: "empty tools does not consume warning", enabled: true, spent: 48000, body: `{"model":"share-model","tools":[],"messages":[]}`, wantStatus: http.StatusOK, wantDownstream: 1},
+		{name: "main loop at warn line warns once", enabled: true, spent: 48000, body: `{"model":"share-model","tools":[{"type":"function","function":{"name":"t"}}],"messages":[]}`, wantStatus: http.StatusForbidden, wantCode: "model_weekly_share_warning", wantMessagePart: "请先压缩上下文", wantDownstream: 0},
+		{name: "unconfigured model allowed", enabled: true, spent: 60001, body: `{"model":"other-model","messages":[]}`, wantStatus: http.StatusOK, wantDownstream: 1},
+		{name: "disabled allows", enabled: false, spent: 60001, body: `{"model":"share-model","messages":[]}`, wantStatus: http.StatusOK, wantDownstream: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupModelWeeklyShareDistributionTest(t)
+			now := common.GetTimestamp()
+			require.NoError(t, model.DB.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "share-model", Quota: int(tc.spent), CreatedAt: now}).Error)
+			setting.SetModelWeeklyShareEnabled(tc.enabled)
+			service.ResetModelWeeklyShareCaches()
+			for i := 0; i < max(tc.repeat, 1); i++ {
+				recorder, downstream := runModelWeeklyShareRequest(t, tc.body)
+				assert.Equal(t, tc.wantStatus, recorder.Code)
+				assert.Equal(t, tc.wantDownstream, *downstream)
+				if tc.wantCode != "" {
+					var body struct {
+						Error struct {
+							Code    string `json:"code"`
+							Message string `json:"message"`
+						} `json:"error"`
+					}
+					require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
+					assert.Equal(t, tc.wantCode, body.Error.Code)
+					assert.Contains(t, body.Error.Message, tc.wantMessagePart)
+				}
+			}
+		})
+	}
+
+	t.Run("modifier suffix resolves to the same model record", func(t *testing.T) {
+		setupModelWeeklyShareDistributionTest(t)
+		require.NoError(t, model.DB.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "share-model", Quota: 60001, CreatedAt: common.GetTimestamp()}).Error)
+		setting.SetModelWeeklyShareEnabled(true)
+		service.ResetModelWeeklyShareCaches()
+		recorder, downstream := runModelWeeklyShareRequest(t, `{"model":"share-model@thinking:on","messages":[]}`)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, 0, *downstream)
+	})
+}
+
+func TestDistributeModelWeeklyShareWarningOnceAndConsumedByMainLoop(t *testing.T) {
+	setupModelWeeklyShareDistributionTest(t)
+	require.NoError(t, model.DB.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "share-model", Quota: 48000, CreatedAt: common.GetTimestamp()}).Error)
+	setting.SetModelWeeklyShareEnabled(true)
+	service.ResetModelWeeklyShareCaches()
+
+	backgroundBody := `{"model":"share-model","messages":[]}`
+	recorder, downstream := runModelWeeklyShareRequest(t, backgroundBody)
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, 1, *downstream)
+	recorder, downstream = runModelWeeklyShareRequest(t, `{"model":"share-model","tools":[],"messages":[]}`)
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, 1, *downstream)
+
+	mainLoopBody := `{"model":"share-model","tools":[{"type":"function","function":{"name":"t"}}],"messages":[]}`
+	recorder, downstream = runModelWeeklyShareRequest(t, mainLoopBody)
+	assert.Equal(t, http.StatusForbidden, recorder.Code)
+	assert.Equal(t, 0, *downstream)
+	assert.Contains(t, recorder.Body.String(), "model_weekly_share_warning")
+
+	recorder, downstream = runModelWeeklyShareRequest(t, mainLoopBody)
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, 1, *downstream)
 }
