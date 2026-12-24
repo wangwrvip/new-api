@@ -32,11 +32,9 @@ const (
 	WeeklyShareCodeWarning  = "model_weekly_share_warning"
 
 	weeklyShareUsageCacheNamespace = "new-api:model_weekly_share:usage:v1"
-	weeklyShareCapCacheNamespace   = "new-api:model_weekly_share:cap:v1"
 	weeklyShareStateCacheNamespace = "new-api:model_weekly_share:state:v1"
 
 	weeklyShareUsageTTL = 60 * time.Second
-	weeklyShareCapTTL   = 60 * time.Second
 )
 
 // WeeklyShareDecision is the outcome of one weekly share check.
@@ -63,8 +61,6 @@ var modelWeeklyShareNow = time.Now
 var (
 	weeklyShareUsageCacheOnce   sync.Once
 	weeklyShareUsageCache       *cachex.HybridCache[weeklyShareUsageEntry]
-	weeklyShareCapCacheOnce     sync.Once
-	weeklyShareCapCache         *cachex.HybridCache[int]
 	weeklyShareStateCacheOnce   sync.Once
 	weeklyShareStateCache       *cachex.HybridCache[string]
 	weeklyShareStateMu          sync.Mutex
@@ -91,24 +87,6 @@ func getWeeklyShareUsageCache() *cachex.HybridCache[weeklyShareUsageEntry] {
 		})
 	})
 	return weeklyShareUsageCache
-}
-
-func getWeeklyShareCapCache() *cachex.HybridCache[int] {
-	weeklyShareCapCacheOnce.Do(func() {
-		weeklyShareCapCache = cachex.NewHybridCache[int](cachex.HybridCacheConfig[int]{
-			Namespace:    cachex.Namespace(weeklyShareCapCacheNamespace),
-			Redis:        common.RDB,
-			RedisEnabled: weeklyShareRedisEnabled,
-			RedisCodec:   cachex.IntCodec{},
-			Memory: func() *hot.HotCache[string, int] {
-				return hot.NewHotCache[string, int](hot.LRU, 100_000).
-					WithTTL(weeklyShareCapTTL).
-					WithJanitor().
-					Build()
-			},
-		})
-	})
-	return weeklyShareCapCache
 }
 
 func getWeeklyShareStateCache() *cachex.HybridCache[string] {
@@ -140,8 +118,6 @@ func resetWeeklyShareUsageCacheForTest() {
 func ResetModelWeeklyShareCaches() {
 	weeklyShareUsageCache = nil
 	weeklyShareUsageCacheOnce = sync.Once{}
-	weeklyShareCapCache = nil
-	weeklyShareCapCacheOnce = sync.Once{}
 	weeklyShareStateCache = nil
 	weeklyShareStateCacheOnce = sync.Once{}
 }
@@ -167,7 +143,7 @@ func getWeeklyShareSpent(userId int, resolvedModel string) (capPercent int, entr
 		return 0, entry, false
 	}
 
-	capPercent, err := getModelWeeklyShareCap(resolvedModel)
+	capPercent, err := model.GetModelWeeklyShareCap(resolvedModel)
 	if err != nil {
 		common.SysError(common.LogText("model weekly share cap lookup failed: %s", err.Error()))
 		return 0, entry, false
@@ -204,23 +180,6 @@ func getWeeklyShareSpent(userId int, resolvedModel string) (capPercent int, entr
 		return capPercent, entry, false
 	}
 	return capPercent, entry, true
-}
-
-func getModelWeeklyShareCap(modelName string) (int, error) {
-	cache := getWeeklyShareCapCache()
-	if cached, found, err := cache.Get(modelName); err == nil && found {
-		return cached, nil
-	} else if err != nil {
-		return 0, err
-	}
-	percent, _, err := model.GetModelWeeklySharePercent(modelName)
-	if err != nil {
-		return 0, err
-	}
-	if err := cache.SetWithTTL(modelName, percent, weeklyShareCapTTL); err != nil {
-		common.SysError(common.LogText("model weekly share cap cache set failed: %s", err.Error()))
-	}
-	return percent, nil
 }
 
 func weeklyShareStateLock(key string) *sync.Mutex {

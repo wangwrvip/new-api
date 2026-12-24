@@ -977,6 +977,17 @@ export function parseTaskResult() { return {}; }
 					require.NoError(t, db.First(&unchanged, stored.Id).Error)
 					assert.Equal(t, 60, unchanged.WeeklySharePercent)
 				}
+				// Prime the cached share percent, then save a new value: the cache
+				// must be invalidated so the next lookup sees the saved percent.
+				prime, err := model.GetModelWeeklyShareCap("matrix-weekly-share")
+				require.NoError(t, err)
+				assert.Equal(t, 60, prime)
+				stored.WeeklySharePercent = 45
+				response = modelManagementRequest(t, UpdateModelMeta, http.MethodPut, "/api/models/", stored, nil)
+				require.Contains(t, response.Body.String(), `"success":true`)
+				updatedCap, err := model.GetModelWeeklyShareCap("matrix-weekly-share")
+				require.NoError(t, err)
+				assert.Equal(t, 45, updatedCap)
 				stored.WeeklySharePercent = 0
 				response = modelManagementRequest(t, UpdateModelMeta, http.MethodPut, "/api/models/", stored, nil)
 				require.Contains(t, response.Body.String(), `"success":true`)

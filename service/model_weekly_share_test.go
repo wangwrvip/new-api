@@ -269,13 +269,24 @@ func TestDecideModelWeeklyShareWarnsOnceUnderConcurrency(t *testing.T) {
 }
 
 func TestDecideModelWeeklyShareAllowsOnLogQueryError(t *testing.T) {
-	setupWeeklyShareTest(t)
+	db := setupWeeklyShareTest(t)
+	now := common.GetTimestamp()
+	require.NoError(t, db.Create(&model.Model{ModelName: "share-model", WeeklySharePercent: 60, Status: 1}).Error)
+	require.NoError(t, db.Create(&model.UserSubscription{UserId: 1, AmountTotal: 100000, Status: "active", EndTime: now + 3600}).Error)
 	setting.SetModelWeeklyShareEnabled(true)
 	require.NoError(t, setting.UpdateModelWeeklyShareWarnPercent("80"))
-	// A nil LOG_DB forces the query to fail; it must not panic and must allow.
-	model.LOG_DB = nil
 	ResetModelWeeklyShareCaches()
+	// A nil LOG_DB forces the usage query to fail after the model cap is
+	// resolved; it must not panic and must allow the request.
+	model.LOG_DB = nil
 	decision := DecideModelWeeklyShare(nil, 1, "share-model", func() bool { return true })
+	assert.Equal(t, WeeklyShareOutcomeAllow, decision.Outcome)
+
+	// Logging disabled must also allow without querying logs.
+	model.LOG_DB = db
+	common.LogConsumeEnabled = false
+	ResetModelWeeklyShareCaches()
+	decision = DecideModelWeeklyShare(nil, 1, "share-model", func() bool { return true })
 	assert.Equal(t, WeeklyShareOutcomeAllow, decision.Outcome)
 }
 

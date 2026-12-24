@@ -172,7 +172,7 @@
 ## 12. 缓存与状态
 
 - 每个用户本周的聚合结果（各模型消费合计、Q）缓存约 60 秒，用 `pkg/cachex.HybridCache`；键是用户 id 加本周起点时间戳，进入下一周自然是新的键。
-- 模型 `weekly_share_percent` 缓存约 60 秒（按模型名缓存 `int`）。
+- 模型 `weekly_share_percent` 缓存约 60 秒（按模型名缓存 `int`），在 `model.RefreshPricing()` 中失效：模型创建、更新、删除、同步后控制器都会调用它，保存新占比后下一次请求即按新值判断。
 - 状态机的状态每个（用户, 模型, 周）一条，有效期到本周结束。
 - 只有「功能已启用，并且请求的模型配了 1–99 的上限」时，才读缓存、查日志库、查订阅。其他请求没有额外开销。
 - 可接受的滞后：约 1 分钟。占比可能小幅超过上限之后才拦，这是预期的。
@@ -190,8 +190,8 @@
 ## 14. 实现结构
 
 - `setting/model_weekly_share.go`：`GetModelWeeklyShareEnabled` / `SetModelWeeklyShareEnabled`、`GetModelWeeklyShareWarnPercent` / `CheckModelWeeklyShareWarnPercent` / `UpdateModelWeeklyShareWarnPercent`。
-- `model/model_weekly_share.go`：`GetModelWeeklyShareSpentSince`、`GetUserActiveSubscriptionTotalAmount`、`GetModelWeeklySharePercent`（复用 `resolveModelMetadata`）。
-- `model/model_meta.go`：`Model.WeeklySharePercent` 列（gorm `default:0`；模型中 0 视作不限用），`ValidateWeeklySharePercent`。
+- `model/model_weekly_share.go`：`GetModelWeeklyShareSpentSince`、`GetUserActiveSubscriptionTotalAmount`、`GetModelWeeklyShareCap`（复用 `resolveModelMetadata` 并缓存）、`InvalidateModelWeeklyShareCapCache`；`model.WeeklySharePercent` 列默认 100。
+- `model/model_meta.go`：`Model.WeeklySharePercent` 列（gorm `default:100`；0 也视作不限用），`ValidateWeeklySharePercent`。
 - `service/model_weekly_share.go`：`WeekStartUnix`、`DecideModelWeeklyShare`、`evaluateWeeklyShareState`、`ModelWeeklyShareMainLoopRequest`、`ModelWeeklyShareMessage`、`ResetModelWeeklyShareCaches`。
 - `relay/helper/price.go`：`ResolveBillingModelName`（原 `resolveBillingModelName` 导出）。
 - 控制台：`web/src/features/models/lib/model-form.ts`、`model-mutate-drawer.tsx`、`types.ts`；`web/src/features/system-settings/request-limits/model-weekly-share-section.tsx`、`security/section-registry.tsx`、`security/index.tsx`、`types.ts`。
@@ -202,7 +202,7 @@
 - 查询测试：`GetModelWeeklyShareSpentSince`、`GetUserActiveSubscriptionTotalAmount`。
 - `Distribute()` 级别测试（`middleware/distributor_test.go`）：403 与错误码、恰好上限提醒一次、后台请求不消耗提醒、未配置/未启用放行、带后缀模型名按计费名匹配。
 - WebSocket 入口测试（`relay/responses_websocket_test.go`）：达到上限与提醒的 403 及不可重试。
-- 模型元数据校验测试（`controller/model_management_test.go`）：创建与更新拒绝越界值、保存生效。
+- 模型元数据校验测试（`controller/model_management_test.go`）：创建与更新拒绝越界值、保存生效；缓存先预热后保存新值，下一次 `GetModelWeeklyShareCap` 读到新值。
 - i18n `TestLocalesRenderEveryKey` 覆盖新增两个键。
 - 前端：`metadata-editing.test.tsx` 模型占比保存、`model-weekly-share-section.test.tsx` 区块测试、tsgo、oxlint、七语言同步。
 - PostgreSQL 聚合查询验证：本机未配置 `TEST_POSTGRES_DSN`，跳过并如实记录。

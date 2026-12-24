@@ -53,7 +53,7 @@ type Model struct {
 	NameRule      int            `json:"name_rule" gorm:"default:0"`
 	// WeeklySharePercent caps how much of an active subscription total this
 	// model may consume in one calendar week, in percent (0 or 100 = unlimited).
-	WeeklySharePercent int `json:"weekly_share_percent" gorm:"default:0"`
+	WeeklySharePercent int `json:"weekly_share_percent" gorm:"default:100"`
 
 	MatchedModels []string `json:"matched_models,omitempty" gorm:"-"`
 	MatchedCount  int      `json:"matched_count,omitempty" gorm:"-"`

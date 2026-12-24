@@ -1,12 +1,63 @@
 package model
 
 import (
+	"errors"
+	"sync"
+	"time"
+
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/cachex"
+	"github.com/samber/hot"
 )
+
+const (
+	modelWeeklyShareCapCacheNamespace = "new-api:model_weekly_share:cap:v1"
+	modelWeeklyShareCapTTL            = 60 * time.Second
+)
+
+var (
+	modelWeeklyShareCapCacheOnce sync.Once
+	modelWeeklyShareCapCache     *cachex.HybridCache[int]
+)
+
+func getModelWeeklyShareCapCache() *cachex.HybridCache[int] {
+	modelWeeklyShareCapCacheOnce.Do(func() {
+		modelWeeklyShareCapCache = cachex.NewHybridCache[int](cachex.HybridCacheConfig[int]{
+			Namespace: cachex.Namespace(modelWeeklyShareCapCacheNamespace),
+			Redis:     common.RDB,
+			RedisEnabled: func() bool {
+				return common.RedisEnabled && common.RDB != nil
+			},
+			RedisCodec: cachex.IntCodec{},
+			Memory: func() *hot.HotCache[string, int] {
+				return hot.NewHotCache[string, int](hot.LRU, 100_000).
+					WithTTL(modelWeeklyShareCapTTL).
+					WithJanitor().
+					Build()
+			},
+		})
+	})
+	return modelWeeklyShareCapCache
+}
+
+// InvalidateModelWeeklyShareCapCache drops the cached per-model weekly share
+// percents so a saved model configuration takes effect on the next request.
+func InvalidateModelWeeklyShareCapCache() {
+	if modelWeeklyShareCapCache != nil {
+		if err := modelWeeklyShareCapCache.Purge(); err != nil {
+			common.SysError(common.LogText("model weekly share cap cache purge failed: %s", err.Error()))
+		}
+		return
+	}
+	modelWeeklyShareCapCacheOnce = sync.Once{}
+}
 
 // GetModelWeeklyShareSpentSince returns each model's consume-quota total for
 // a user from since (inclusive) up to now.
 func GetModelWeeklyShareSpentSince(userId int, since int64) (map[string]int64, error) {
+	if LOG_DB == nil {
+		return nil, errors.New("log database is not initialized")
+	}
 	rows := []struct {
 		ModelName string `gorm:"column:model_name"`
 		Quota     int64  `gorm:"column:quota"`
@@ -46,13 +97,30 @@ func GetUserActiveSubscriptionTotalAmount(userId int) (total int64, hasActive bo
 	return row.Total, row.Count > 0, nil
 }
 
-// GetModelWeeklySharePercent resolves the weekly share percent configured for
-// a model name using the same metadata matching rules as pricing and model
-// metadata lookup (exact first, then prefix/contains/suffix rules).
-func GetModelWeeklySharePercent(modelName string) (percent int, found bool, err error) {
+// GetModelWeeklyShareCap returns the cached weekly share percent for a model
+// name. The cache is dropped by InvalidateModelWeeklyShareCapCache (called
+// after model metadata changes), so saved values apply on the next request.
+func GetModelWeeklyShareCap(modelName string) (int, error) {
 	if modelName == "" {
-		return 0, false, nil
+		return 0, nil
 	}
+	cache := getModelWeeklyShareCapCache()
+	if cached, found, err := cache.Get(modelName); err == nil && found {
+		return cached, nil
+	} else if err != nil {
+		return 0, err
+	}
+	percent, _, err := resolveModelWeeklySharePercent(modelName)
+	if err != nil {
+		return 0, err
+	}
+	if err := cache.SetWithTTL(modelName, percent, modelWeeklyShareCapTTL); err != nil {
+		common.SysError(common.LogText("model weekly share cap cache set failed: %s", err.Error()))
+	}
+	return percent, nil
+}
+
+func resolveModelWeeklySharePercent(modelName string) (percent int, found bool, err error) {
 	var allMeta []Model
 	if err := DB.Find(&allMeta).Error; err != nil {
 		return 0, false, err
