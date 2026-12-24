@@ -63,7 +63,6 @@ var (
 	weeklyShareUsageCache       *cachex.HybridCache[weeklyShareUsageEntry]
 	weeklyShareStateCacheOnce   sync.Once
 	weeklyShareStateCache       *cachex.HybridCache[string]
-	weeklyShareStateMu          sync.Mutex
 	weeklyShareStateUpdateLocks [64]sync.Mutex
 )
 
@@ -113,7 +112,7 @@ func resetWeeklyShareUsageCacheForTest() {
 	weeklyShareUsageCacheOnce = sync.Once{}
 }
 
-// ResetModelWeeklyShareCaches clears usage, cap and state caches. Used by
+// ResetModelWeeklyShareCaches clears usage and state caches. Used by
 // tests and troubleshooting; not part of the request path.
 func ResetModelWeeklyShareCaches() {
 	weeklyShareUsageCache = nil

@@ -32,6 +32,29 @@ type ModelRequest struct {
 	Group string `json:"group,omitempty"`
 }
 
+// isTaskSubmissionRequest reports whether the request is routed to an
+// asynchronous task submit handler (RelayTask or RelayTaskPluginEndpoint
+// with a task plugin). Those entries are outside the weekly share limit;
+// their consumption still counts toward later usage totals.
+func isTaskSubmissionRequest(c *gin.Context) bool {
+	if c == nil || c.Request == nil {
+		return false
+	}
+	if c.GetInt("relay_mode") == relayconstant.RelayModeVideoSubmit {
+		return true
+	}
+	if c.GetString("resolved_task_model") != "" {
+		return true
+	}
+	if _, ok := c.Get("task_request"); ok {
+		return true
+	}
+	if c.GetString("expected_task_plugin_key") != "" || c.GetString("task_plugin_key") != "" {
+		return true
+	}
+	return false
+}
+
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		var channel *model.Channel
@@ -98,7 +121,7 @@ func Distribute() func(c *gin.Context) {
 				}
 			}
 		}
-		if (pinned || shouldSelectChannel) && modelRequest.Model != "" {
+		if (pinned || shouldSelectChannel) && modelRequest.Model != "" && !isTaskSubmissionRequest(c) {
 			resolvedModel := helper.ResolveBillingModelName(modelRequest.Model)
 			decision := service.DecideModelWeeklyShare(c, c.GetInt("id"), resolvedModel, func() bool { return service.ModelWeeklyShareMainLoopRequest(c) })
 			if decision.Outcome != service.WeeklyShareOutcomeAllow {

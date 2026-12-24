@@ -182,7 +182,7 @@
 
 两个入口，都是紧随各自的模型权限检查之后。这时用户和模型都已确定，还没选渠道、没扣费。
 
-- **HTTP 入口**：`middleware/distributor.go` 的 `Distribute()`，紧跟令牌模型权限检查；固定渠道（pinned）的请求也检查。
+- **HTTP 入口**：`middleware/distributor.go` 的 `Distribute()`，紧跟令牌模型权限检查；固定渠道（pinned）的请求也检查；异步任务提交请求（`relay_mode == RelayModeVideoSubmit`，或已标记 `resolved_task_model` / `task_request` / `task_plugin_key` / `expected_task_plugin_key`）豁免，其消费仍计入 S。
 - **Responses 的 WebSocket 入口**：`GET /v1/responses` 不经过 `Distribute()`，每个 `response.create` 事件在 `relay/responses_websocket.go` 的 `runCall` 中先调 `checkResponsesWSModelAccess`，再调 `checkResponsesWSModelWeeklyShare`。报错走该入口现有的错误渲染方式（403，`ErrOptionWithSkipRetry`）。
 
 判断逻辑是同一份代码，两个入口都调用 `service.DecideModelWeeklyShare`。
@@ -222,4 +222,4 @@
 10. 规则对所有用户生效，管理员也不例外。
 11. 消费日志关闭或日志库出错时放行。
 12. 控制台的「本周占比」展示页这次不做。
-13. Responses 的 WebSocket 入口也拦截，异步任务入口不拦截；固定渠道的请求也检查。
+13. Responses 的 WebSocket 入口也拦截，异步任务入口不拦截；固定渠道的请求也检查。`Distribute()` 用 `isTaskSubmissionRequest` 豁免经它到达 `RelayTask`/`RelayTaskPluginEndpoint` 的异步任务提交。

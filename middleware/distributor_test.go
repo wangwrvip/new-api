@@ -682,3 +682,45 @@ func TestDistributeModelWeeklyShareWarningOnceAndConsumedByMainLoop(t *testing.T
 	assert.Equal(t, http.StatusOK, recorder.Code)
 	assert.Equal(t, 1, *downstream)
 }
+
+func TestDistributeModelWeeklyShareExemptsTaskSubmission(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name string
+		path string
+		set  func(c *gin.Context)
+	}{
+		{name: "openai videos submit", path: "/v1/videos", set: func(c *gin.Context) {}},
+		{name: "video generations submit", path: "/v1/video/generations", set: func(c *gin.Context) { c.Set("resolved_task_model", "share-model") }},
+		{name: "legacy task submit", path: "/v1/tasks/plugin", set: func(c *gin.Context) { c.Set("resolved_task_model", "share-model") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupModelWeeklyShareDistributionTest(t)
+			require.NoError(t, model.DB.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "share-model", Quota: 60001, CreatedAt: common.GetTimestamp()}).Error)
+			setting.SetModelWeeklyShareEnabled(true)
+			service.ResetModelWeeklyShareCaches()
+			downstream := 0
+			router := gin.New()
+			router.POST(tc.path, func(c *gin.Context) {
+				c.Set("id", 1)
+				c.Set("username", "weekly-share-user")
+				common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+				tc.set(c)
+			}, Distribute(), func(c *gin.Context) { downstream++; c.Status(http.StatusOK) })
+			request := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{"model":"share-model","prompt":"x"}`))
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, 1, downstream)
+		})
+	}
+	// Sanity: a normal relay in the same over-cap state is still blocked.
+	setupModelWeeklyShareDistributionTest(t)
+	require.NoError(t, model.DB.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "share-model", Quota: 60001, CreatedAt: common.GetTimestamp()}).Error)
+	setting.SetModelWeeklyShareEnabled(true)
+	service.ResetModelWeeklyShareCaches()
+	recorder, downstream := runModelWeeklyShareRequest(t, `{"model":"share-model","messages":[]}`)
+	assert.Equal(t, http.StatusForbidden, recorder.Code)
+	assert.Equal(t, 0, *downstream)
+}

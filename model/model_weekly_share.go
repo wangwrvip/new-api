@@ -16,12 +16,14 @@ const (
 )
 
 var (
-	modelWeeklyShareCapCacheOnce sync.Once
-	modelWeeklyShareCapCache     *cachex.HybridCache[int]
+	modelWeeklyShareCapCacheMu sync.Mutex
+	modelWeeklyShareCapCache   *cachex.HybridCache[int]
 )
 
 func getModelWeeklyShareCapCache() *cachex.HybridCache[int] {
-	modelWeeklyShareCapCacheOnce.Do(func() {
+	modelWeeklyShareCapCacheMu.Lock()
+	defer modelWeeklyShareCapCacheMu.Unlock()
+	if modelWeeklyShareCapCache == nil {
 		modelWeeklyShareCapCache = cachex.NewHybridCache[int](cachex.HybridCacheConfig[int]{
 			Namespace: cachex.Namespace(modelWeeklyShareCapCacheNamespace),
 			Redis:     common.RDB,
@@ -36,20 +38,20 @@ func getModelWeeklyShareCapCache() *cachex.HybridCache[int] {
 					Build()
 			},
 		})
-	})
+	}
 	return modelWeeklyShareCapCache
 }
 
 // InvalidateModelWeeklyShareCapCache drops the cached per-model weekly share
 // percents so a saved model configuration takes effect on the next request.
 func InvalidateModelWeeklyShareCapCache() {
+	modelWeeklyShareCapCacheMu.Lock()
+	defer modelWeeklyShareCapCacheMu.Unlock()
 	if modelWeeklyShareCapCache != nil {
 		if err := modelWeeklyShareCapCache.Purge(); err != nil {
 			common.SysError(common.LogText("model weekly share cap cache purge failed: %s", err.Error()))
 		}
-		return
 	}
-	modelWeeklyShareCapCacheOnce = sync.Once{}
 }
 
 // GetModelWeeklyShareSpentSince returns each model's consume-quota total for
