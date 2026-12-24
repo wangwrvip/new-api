@@ -100,7 +100,7 @@ func Distribute() func(c *gin.Context) {
 		}
 		if (pinned || shouldSelectChannel) && modelRequest.Model != "" {
 			resolvedModel := helper.ResolveBillingModelName(modelRequest.Model)
-			decision := service.DecideModelWeeklyShare(c, c.GetInt("id"), resolvedModel, service.ModelWeeklyShareMainLoopRequest(c))
+			decision := service.DecideModelWeeklyShare(c, c.GetInt("id"), resolvedModel, func() bool { return service.ModelWeeklyShareMainLoopRequest(c) })
 			if decision.Outcome != service.WeeklyShareOutcomeAllow {
 				abortWithOpenAiMessage(c, http.StatusForbidden, service.ModelWeeklyShareMessage(c, decision), types.ErrorCode(decision.Code))
 				return

@@ -165,16 +165,16 @@ func TestDecideModelWeeklyShareAllowsWhenDisabledOrUnconfigured(t *testing.T) {
 	resetWeeklyShareUsageCacheForTest()
 
 	setting.SetModelWeeklyShareEnabled(false)
-	decision := DecideModelWeeklyShare(nil, 1, "share-model", true)
+	decision := DecideModelWeeklyShare(nil, 1, "share-model", func() bool { return true })
 	assert.Equal(t, WeeklyShareOutcomeAllow, decision.Outcome)
 
 	setting.SetModelWeeklyShareEnabled(true)
-	decision = DecideModelWeeklyShare(nil, 1, "unconfigured-model", true)
+	decision = DecideModelWeeklyShare(nil, 1, "unconfigured-model", func() bool { return true })
 	assert.Equal(t, WeeklyShareOutcomeAllow, decision.Outcome)
 
 	require.NoError(t, db.Create(&model.Model{ModelName: "full-model", WeeklySharePercent: 100, Status: 1}).Error)
 	resetWeeklyShareUsageCacheForTest()
-	decision = DecideModelWeeklyShare(nil, 1, "full-model", true)
+	decision = DecideModelWeeklyShare(nil, 1, "full-model", func() bool { return true })
 	assert.Equal(t, WeeklyShareOutcomeAllow, decision.Outcome)
 }
 
@@ -187,7 +187,7 @@ func TestDecideModelWeeklyShareSubscriptionQuotaAndZeroQuota(t *testing.T) {
 	require.NoError(t, db.Create(&model.Log{UserId: 7, Type: model.LogTypeConsume, ModelName: "share-model", Quota: 99999, CreatedAt: now}).Error)
 	setting.SetModelWeeklyShareEnabled(true)
 	ResetModelWeeklyShareCaches()
-	decision := DecideModelWeeklyShare(nil, 7, "share-model", true)
+	decision := DecideModelWeeklyShare(nil, 7, "share-model", func() bool { return true })
 	assert.Equal(t, WeeklyShareOutcomeAllow, decision.Outcome)
 
 	// Subscription total 100000, spent 60001, wallet quota large but ignored.
@@ -195,7 +195,7 @@ func TestDecideModelWeeklyShareSubscriptionQuotaAndZeroQuota(t *testing.T) {
 	require.NoError(t, db.Create(&model.UserSubscription{UserId: 1, AmountTotal: 100000, Status: "active", EndTime: now + 3600}).Error)
 	require.NoError(t, db.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "share-model", Quota: 60001, CreatedAt: now}).Error)
 	ResetModelWeeklyShareCaches()
-	decision = DecideModelWeeklyShare(nil, 1, "share-model", true)
+	decision = DecideModelWeeklyShare(nil, 1, "share-model", func() bool { return true })
 	assert.Equal(t, WeeklyShareOutcomeBlock, decision.Outcome)
 	assert.Equal(t, WeeklyShareCodeExceeded, decision.Code)
 	assert.Equal(t, int64(60001), decision.Spent)
@@ -214,7 +214,7 @@ func TestDecideModelWeeklyShareNoSubscriptionAllowsEvenWithWallet(t *testing.T) 
 	require.NoError(t, db.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "share-model", Quota: 60001, CreatedAt: now}).Error)
 	setting.SetModelWeeklyShareEnabled(true)
 	ResetModelWeeklyShareCaches()
-	decision := DecideModelWeeklyShare(nil, 1, "share-model", true)
+	decision := DecideModelWeeklyShare(nil, 1, "share-model", func() bool { return true })
 	assert.Equal(t, WeeklyShareOutcomeAllow, decision.Outcome)
 }
 
@@ -227,14 +227,14 @@ func TestDecideModelWeeklyShareMidWeekSubscriptionLiftsBlocked(t *testing.T) {
 	setting.SetModelWeeklyShareEnabled(true)
 	ResetModelWeeklyShareCaches()
 
-	decision := DecideModelWeeklyShare(nil, 1, "share-model", true)
+	decision := DecideModelWeeklyShare(nil, 1, "share-model", func() bool { return true })
 	assert.Equal(t, WeeklyShareOutcomeBlock, decision.Outcome)
 	assert.Equal(t, WeeklyShareStateBlocked, decision.NextState)
 
 	// Add a new active subscription so Q grows to 1000: occupancy 6.1% < 80%.
 	require.NoError(t, db.Create(&model.UserSubscription{UserId: 1, AmountTotal: 1000, Status: "active", EndTime: now + 7200}).Error)
 	resetWeeklyShareUsageCacheForTest()
-	decision = DecideModelWeeklyShare(nil, 1, "share-model", true)
+	decision = DecideModelWeeklyShare(nil, 1, "share-model", func() bool { return true })
 	assert.Equal(t, WeeklyShareOutcomeAllow, decision.Outcome)
 	assert.Equal(t, WeeklyShareStateNormal, decision.NextState)
 }
@@ -256,7 +256,7 @@ func TestDecideModelWeeklyShareWarnsOnceUnderConcurrency(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			decision := DecideModelWeeklyShare(nil, 1, "share-model", true)
+			decision := DecideModelWeeklyShare(nil, 1, "share-model", func() bool { return true })
 			if decision.Outcome == WeeklyShareOutcomeWarn {
 				mu.Lock()
 				warns++
@@ -275,7 +275,7 @@ func TestDecideModelWeeklyShareAllowsOnLogQueryError(t *testing.T) {
 	// A nil LOG_DB forces the query to fail; it must not panic and must allow.
 	model.LOG_DB = nil
 	ResetModelWeeklyShareCaches()
-	decision := DecideModelWeeklyShare(nil, 1, "share-model", true)
+	decision := DecideModelWeeklyShare(nil, 1, "share-model", func() bool { return true })
 	assert.Equal(t, WeeklyShareOutcomeAllow, decision.Outcome)
 }
 

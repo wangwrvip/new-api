@@ -235,7 +235,7 @@ func weeklyShareStateLock(key string) *sync.Mutex {
 // userId is allowed under the weekly per-model share limit. It never blocks a
 // request when the feature is disabled, unconfigured, logs are off, or a
 // backend query fails.
-func DecideModelWeeklyShare(c *gin.Context, userId int, resolvedModel string, mainLoop bool) WeeklyShareDecision {
+func DecideModelWeeklyShare(c *gin.Context, userId int, resolvedModel string, mainLoop func() bool) WeeklyShareDecision {
 	allowDecision := WeeklyShareDecision{Outcome: WeeklyShareOutcomeAllow, NextState: WeeklyShareStateNormal, ModelName: resolvedModel}
 	capPercent, entry, ok := getWeeklyShareSpent(userId, resolvedModel)
 	if !ok {
@@ -259,7 +259,11 @@ func DecideModelWeeklyShare(c *gin.Context, userId int, resolvedModel string, ma
 		return allowDecision
 	}
 
-	outcome, nextState := evaluateWeeklyShareState(currentState, spent, entry.Quota, capPercent, warnPercent, mainLoop)
+	outcome, nextState := evaluateWeeklyShareState(currentState, spent, entry.Quota, capPercent, warnPercent, true)
+	if outcome == WeeklyShareOutcomeWarn && (mainLoop == nil || !mainLoop()) {
+		// Background requests do not consume the one-time reminder.
+		outcome, nextState = WeeklyShareOutcomeAllow, WeeklyShareStateNormal
+	}
 	if nextState != currentState {
 		ttl := weeklyShareWeekEndUnix(weekStart) - modelWeeklyShareNow().Unix()
 		if ttl <= 0 {

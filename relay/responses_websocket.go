@@ -1072,7 +1072,7 @@ func buildResponsesWSErrorPayload(eventID, streamID string, apiErr *types.NewAPI
 // the HTTP distributor.
 func checkResponsesWSModelWeeklyShare(c *gin.Context, modelName string) *types.NewAPIError {
 	resolvedModel := helper.ResolveBillingModelName(modelName)
-	decision := service.DecideModelWeeklyShare(c, c.GetInt("id"), resolvedModel, service.ModelWeeklyShareMainLoopRequest(c))
+	decision := service.DecideModelWeeklyShare(c, c.GetInt("id"), resolvedModel, func() bool { return service.ModelWeeklyShareMainLoopRequest(c) })
 	if decision.Outcome == service.WeeklyShareOutcomeAllow {
 		return nil
 	}
