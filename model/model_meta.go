@@ -51,6 +51,9 @@ type Model struct {
 	EnableGroups  []string       `json:"enable_groups,omitempty" gorm:"-"`
 	QuotaTypes    []int          `json:"quota_types,omitempty" gorm:"-"`
 	NameRule      int            `json:"name_rule" gorm:"default:0"`
+	// WeeklySharePercent caps how much of an active subscription total this
+	// model may consume in one calendar week, in percent (0 or 100 = unlimited).
+	WeeklySharePercent int `json:"weekly_share_percent" gorm:"default:0"`
 
 	MatchedModels []string `json:"matched_models,omitempty" gorm:"-"`
 	MatchedCount  int      `json:"matched_count,omitempty" gorm:"-"`
@@ -265,7 +268,7 @@ func (mi *Model) Update() error {
 		}
 		mi.UpdatedTime = common.GetTimestamp()
 		return tx.Model(&Model{}).Where("id = ?", mi.Id).
-			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time").Updates(mi).Error
+			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "weekly_share_percent", "updated_time").Updates(mi).Error
 	})
 }
 
@@ -549,4 +552,12 @@ func parseModelSyncFilter(syncOfficial string) (value int, ok bool) {
 		}
 		return n, true
 	}
+}
+
+// ValidateWeeklySharePercent bounds the per-model weekly quota share percent.
+func ValidateWeeklySharePercent(percent int) error {
+	if percent < 0 || percent > 100 {
+		return errors.New("weekly share percent must be between 0 and 100")
+	}
+	return nil
 }

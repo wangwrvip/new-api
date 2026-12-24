@@ -954,6 +954,37 @@ export function parseTaskResult() { return {}; }
 				var ability model.Ability
 				require.NoError(t, db.Where("model = ? AND channel_id = ? AND enabled = ?", "matrix-hidden-unpriced", active.Id, true).First(&ability).Error)
 			})
+			t.Run("metadata_weekly_share_percent_validation_and_persistence", func(t *testing.T) {
+				created := model.Model{ModelName: "matrix-weekly-share", Status: 1, SyncOfficial: 1}
+				outOfRange := []int{-1, 101, 1000}
+				for _, percent := range outOfRange {
+					created.WeeklySharePercent = percent
+					response := modelManagementRequest(t, CreateModelMeta, http.MethodPost, "/api/models/", created, nil)
+					assert.Contains(t, response.Body.String(), `"success":false`, "percent %d", percent)
+				}
+				created.WeeklySharePercent = 60
+				response := modelManagementRequest(t, CreateModelMeta, http.MethodPost, "/api/models/", created, nil)
+				require.Contains(t, response.Body.String(), `"success":true`)
+				var stored model.Model
+				require.NoError(t, db.Where("model_name = ?", "matrix-weekly-share").First(&stored).Error)
+				assert.Equal(t, 60, stored.WeeklySharePercent)
+
+				for _, percent := range outOfRange {
+					stored.WeeklySharePercent = percent
+					response = modelManagementRequest(t, UpdateModelMeta, http.MethodPut, "/api/models/", stored, nil)
+					assert.Contains(t, response.Body.String(), `"success":false`, "percent %d", percent)
+					var unchanged model.Model
+					require.NoError(t, db.First(&unchanged, stored.Id).Error)
+					assert.Equal(t, 60, unchanged.WeeklySharePercent)
+				}
+				stored.WeeklySharePercent = 0
+				response = modelManagementRequest(t, UpdateModelMeta, http.MethodPut, "/api/models/", stored, nil)
+				require.Contains(t, response.Body.String(), `"success":true`)
+				var updated model.Model
+				require.NoError(t, db.First(&updated, stored.Id).Error)
+				assert.Equal(t, 0, updated.WeeklySharePercent)
+				require.NoError(t, updated.Delete())
+			})
 			t.Run("metadata_preview_selection_versions_and_transaction", func(t *testing.T) {
 				local := &model.Model{ModelName: "matrix-existing", Description: "Local description", Tags: "keep", Status: 1, SyncOfficial: 1}
 				require.NoError(t, local.Insert())
