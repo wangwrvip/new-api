@@ -37,6 +37,12 @@ export const modelFormSchema = z.object({
   vendor_id: z.number(),
   endpoints: z.string().default(''),
   name_rule: z.number().min(0).max(3).default(0),
+  weekly_share_percent: z
+    .number()
+    .int('Share percent must be an integer')
+    .min(0, 'Share percent must be between 0 and 100')
+    .max(100, 'Share percent must be between 0 and 100')
+    .default(100),
   status: z.boolean().default(true),
   sync_official: z.boolean().default(true),
   enable_groups: z.array(z.string()).default([]),
@@ -53,6 +59,7 @@ export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
   vendor_id: 0,
   endpoints: '',
   name_rule: 0,
+  weekly_share_percent: 100,
   status: true,
   sync_official: true,
   enable_groups: [],
@@ -93,6 +100,7 @@ export function transformModelToFormDefaults(model: Model): ModelFormValues {
     vendor_id: model.vendor_id ?? 0,
     endpoints: model.endpoints || '',
     name_rule: model.name_rule || 0,
+    weekly_share_percent: model.weekly_share_percent ?? 100,
     status: model.status === 1,
     sync_official: model.sync_official === 1,
     enable_groups: model.enable_groups || [],
@@ -115,6 +123,7 @@ export function transformFormDataToModelPayload(
     vendor_id: formData.vendor_id,
     endpoints: formData.endpoints || '',
     name_rule: formData.name_rule,
+    weekly_share_percent: formData.weekly_share_percent,
     status: formData.status ? 1 : 0,
     sync_official: formData.sync_official ? 1 : 0,
     enable_groups: formData.enable_groups,

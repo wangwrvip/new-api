@@ -7892,6 +7892,19 @@
     "upstream rejected the request": "上游拒絕了請求",
     "upstream status: {{status}}": "上游狀態：{{status}}",
     "Failed to query usage report data": "查詢用量報告數據失敗",
-    "Failed to query usage report users": "查詢用量報告用戶失敗"
+    "Failed to query usage report users": "查詢用量報告用戶失敗",
+    "Model Weekly Share": "模型單週占比",
+    "Enable weekly model share limits": "啟用模型單週占比限制",
+    "Warn threshold (% of cap)": "提醒閾值（佔上限的 %）",
+    "Save weekly share limits": "儲存單週占比限制",
+    "Usage logs are disabled, so weekly share limits will not take effect.": "消費日誌已關閉，單週占比限制不會生效。",
+    "Turn on Log Consume in the log settings.": "請在日誌設定中開啟消費日誌。",
+    "Weekly quota share (%)": "每週額度占比（%）",
+    "Caps how much of an active subscription total this model may consume in one calendar week. 100 or 0 means unlimited.": "限制該模型在一個自然週內最多消耗生效訂閱總額的比例。100 或 0 表示不限用。",
+    "Share percent must be an integer": "占比必須為整數",
+    "Share percent must be between 0 and 100": "占比必須在 0 到 100 之間",
+    "Warn threshold must be an integer between 1 and 99": "提醒閾值必須是 1 到 99 之間的整數",
+    "Limits how much of a user's active subscription quota one model may consume within a calendar week (Monday 00:00, server time). Requests over the cap are rejected and asked to switch models. Per-model caps are set in the Models page.": "限制單一模型在一個自然週（伺服器時區週一 00:00 起）內消耗使用者生效訂閱額度的比例。超過上限的請求會被拒絕並提示切換模型。各模型占比在「模型」頁面設定。",
+    "Reject the first tool-bearing request at or above this share of the model cap to remind the user to compact context.": "達到模型上限的這一比例時，拒絕第一個帶工具定義的請求一次，提醒使用者先壓縮上下文。"
   }
 }

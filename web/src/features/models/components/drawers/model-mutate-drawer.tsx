@@ -409,6 +409,34 @@ export function ModelMutateDrawer(props: {
 
                       <FormField
                         control={form.control}
+                        name='weekly_share_percent'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Weekly quota share (%)')}</FormLabel>
+                            <FormControl>
+                              <Input
+                                type='number'
+                                min={0}
+                                max={100}
+                                step={1}
+                                {...field}
+                                onChange={(e) =>
+                                  field.onChange(Number(e.target.value) || 0)
+                                }
+                              />
+                            </FormControl>
+                            <FormDescription>
+                              {t(
+                                'Caps how much of an active subscription total this model may consume in one calendar week. 100 or 0 means unlimited.'
+                              )}
+                            </FormDescription>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
                         name='tags'
                         render={({ field }) => (
                           <FormItem>

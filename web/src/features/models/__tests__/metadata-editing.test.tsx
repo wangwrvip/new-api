@@ -663,4 +663,38 @@ describe('metadata editing', () => {
     )
     client.clear()
   })
+
+  it('renders and saves the weekly quota share percent for a model', async () => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+    const shared = { ...model, weekly_share_percent: 60 }
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/models/7') {
+        return { data: { success: true, data: shared } }
+      }
+      if (url === '/api/vendors/') {
+        return { data: { success: true, data: { items: [] } } }
+      }
+      throw new Error(`Unexpected GET ${url}`)
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true, data: shared } })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelsProvider>
+          <ModelMutateDrawer open onOpenChange={() => {}} currentRow={shared} />
+        </ModelsProvider>
+      </QueryClientProvider>
+    )
+    const input = await screen.findByLabelText('Weekly quota share (%)')
+    expect(input).toHaveValue(60)
+    fireEvent.change(input, { target: { value: '45' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() => expect(put).toHaveBeenCalled())
+    expect(put.mock.calls[0][1]).toMatchObject({ weekly_share_percent: 45 })
+    client.clear()
+  })
 })

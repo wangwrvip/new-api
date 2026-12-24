@@ -42,6 +42,9 @@ const defaultSecuritySettings: SecuritySettings = {
   'context_limit_setting.enabled': false,
   'context_limit_setting.default_max_prompt_tokens': 0,
   'context_limit_setting.model_max_prompt_tokens': '{}',
+  ModelWeeklyShareEnabled: false,
+  ModelWeeklyShareWarnPercent: 80,
+  LogConsumeEnabled: true,
 }
 
 export function SecuritySettings() {

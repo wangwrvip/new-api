@@ -420,6 +420,9 @@ export type SecuritySettings = {
   'context_limit_setting.enabled': boolean
   'context_limit_setting.default_max_prompt_tokens': number
   'context_limit_setting.model_max_prompt_tokens': string
+  ModelWeeklyShareEnabled: boolean
+  ModelWeeklyShareWarnPercent: number
+  LogConsumeEnabled: boolean
 }
 
 export type UpstreamChannel = {

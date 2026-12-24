@@ -7892,6 +7892,19 @@
     "upstream rejected the request": "Вышестоящий сервер отклонил запрос",
     "upstream status: {{status}}": "Состояние вышестоящего сервера: {{status}}",
     "Failed to query usage report data": "Не удалось получить данные отчёта об использовании",
-    "Failed to query usage report users": "Не удалось получить пользователей отчёта об использовании"
+    "Failed to query usage report users": "Не удалось получить пользователей отчёта об использовании",
+    "Model Weekly Share": "Model Weekly Share",
+    "Enable weekly model share limits": "Enable weekly model share limits",
+    "Warn threshold (% of cap)": "Warn threshold (% of cap)",
+    "Save weekly share limits": "Save weekly share limits",
+    "Usage logs are disabled, so weekly share limits will not take effect.": "Usage logs are disabled, so weekly share limits will not take effect.",
+    "Turn on Log Consume in the log settings.": "Turn on Log Consume in the log settings.",
+    "Weekly quota share (%)": "Weekly quota share (%)",
+    "Caps how much of an active subscription total this model may consume in one calendar week. 100 or 0 means unlimited.": "Caps how much of an active subscription total this model may consume in one calendar week. 100 or 0 means unlimited.",
+    "Share percent must be an integer": "Share percent must be an integer",
+    "Share percent must be between 0 and 100": "Share percent must be between 0 and 100",
+    "Warn threshold must be an integer between 1 and 99": "Warn threshold must be an integer between 1 and 99",
+    "Limits how much of a user's active subscription quota one model may consume within a calendar week (Monday 00:00, server time). Requests over the cap are rejected and asked to switch models. Per-model caps are set in the Models page.": "Limits how much of a user's active subscription quota one model may consume within a calendar week (Monday 00:00, server time). Requests over the cap are rejected and asked to switch models. Per-model caps are set in the Models page.",
+    "Reject the first tool-bearing request at or above this share of the model cap to remind the user to compact context.": "Reject the first tool-bearing request at or above this share of the model cap to remind the user to compact context."
   }
 }

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ContextLimitSection } from '../request-limits/context-limit-section'
+import { ModelWeeklyShareSection } from '../request-limits/model-weekly-share-section'
 import { RateLimitSection } from '../request-limits/rate-limit-section'
 import { SSRFSection } from '../request-limits/ssrf-section'
 import { TokenLimitSection } from '../request-limits/token-limit-section'
@@ -37,6 +38,20 @@ const SECURITY_SECTIONS = [
           ModelRequestRateLimitDurationMinutes:
             settings.ModelRequestRateLimitDurationMinutes,
           ModelRequestRateLimitGroup: settings.ModelRequestRateLimitGroup,
+        }}
+      />
+    ),
+  },
+
+  {
+    id: 'model-weekly-share',
+    titleKey: 'Model Weekly Share',
+    build: (settings: SecuritySettings) => (
+      <ModelWeeklyShareSection
+        logConsumeEnabled={settings.LogConsumeEnabled}
+        defaultValues={{
+          ModelWeeklyShareEnabled: settings.ModelWeeklyShareEnabled,
+          ModelWeeklyShareWarnPercent: settings.ModelWeeklyShareWarnPercent,
         }}
       />
     ),

@@ -52,6 +52,7 @@ export interface Model {
   created_time: number
   updated_time: number
   name_rule: number
+  weekly_share_percent?: number
   // Runtime fields
   bound_channels?: BoundChannel[]
   enable_groups?: string[]
