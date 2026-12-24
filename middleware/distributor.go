@@ -74,15 +74,6 @@ func Distribute() func(c *gin.Context) {
 				}
 			}
 
-			if modelRequest.Model != "" {
-				resolvedModel := helper.ResolveBillingModelName(modelRequest.Model)
-				decision := service.DecideModelWeeklyShare(c, c.GetInt("id"), resolvedModel, service.ModelWeeklyShareMainLoopRequest(c))
-				if decision.Outcome != service.WeeklyShareOutcomeAllow {
-					abortWithOpenAiMessage(c, http.StatusForbidden, service.ModelWeeklyShareMessage(c, decision), types.ErrorCode(decision.Code))
-					return
-				}
-			}
-
 			if shouldSelectChannel {
 				if modelRequest.Model == "" {
 					abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorModelNameRequired))
@@ -105,6 +96,14 @@ func Distribute() func(c *gin.Context) {
 						common.SetContextKey(c, constant.ContextKeyUsingGroup, playgroundRequest.Group)
 					}
 				}
+			}
+		}
+		if modelRequest.Model != "" {
+			resolvedModel := helper.ResolveBillingModelName(modelRequest.Model)
+			decision := service.DecideModelWeeklyShare(c, c.GetInt("id"), resolvedModel, service.ModelWeeklyShareMainLoopRequest(c))
+			if decision.Outcome != service.WeeklyShareOutcomeAllow {
+				abortWithOpenAiMessage(c, http.StatusForbidden, service.ModelWeeklyShareMessage(c, decision), types.ErrorCode(decision.Code))
+				return
 			}
 		}
 		if pinned || shouldSelectChannel {
