@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -723,4 +724,41 @@ func TestDistributeModelWeeklyShareExemptsTaskSubmission(t *testing.T) {
 	recorder, downstream := runModelWeeklyShareRequest(t, `{"model":"share-model","messages":[]}`)
 	assert.Equal(t, http.StatusForbidden, recorder.Code)
 	assert.Equal(t, 0, *downstream)
+}
+
+func TestDistributeModelWeeklySharePinnedChannelAndPrefixRule(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Run("pinned channel is still checked", func(t *testing.T) {
+		setupModelWeeklyShareDistributionTest(t)
+		require.NoError(t, model.DB.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "share-model", Quota: 60001, CreatedAt: common.GetTimestamp()}).Error)
+		setting.SetModelWeeklyShareEnabled(true)
+		service.ResetModelWeeklyShareCaches()
+		var channel model.Channel
+		require.NoError(t, model.DB.Where("name = ?", "weekly-share-channel").First(&channel).Error)
+		downstream := 0
+		router := gin.New()
+		router.POST("/v1/chat/completions", func(c *gin.Context) {
+			c.Set("id", 1)
+			c.Set("username", "weekly-share-user")
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+			service.GetChannelConstraints(c).AddPin(taskdto.ChannelPin{ChannelId: channel.Id, Source: taskdto.PinSourceToken, Rank: taskdto.PinRankToken, RetryMode: taskdto.PinRetrySingleAttempt})
+		}, Distribute(), func(c *gin.Context) { downstream++; c.Status(http.StatusOK) })
+		request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"share-model","messages":[]}`))
+		request.Header.Set("Content-Type", "application/json")
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, 0, downstream)
+	})
+	t.Run("prefix metadata rule applies the percent", func(t *testing.T) {
+		setupModelWeeklyShareDistributionTest(t)
+		require.NoError(t, model.DB.Where("model_name = ?", "share-model").Delete(&model.Model{}).Error)
+		require.NoError(t, model.DB.Create(&model.Model{ModelName: "share-", NameRule: model.NameRulePrefix, WeeklySharePercent: 60, Status: 1}).Error)
+		require.NoError(t, model.DB.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "share-model", Quota: 60001, CreatedAt: common.GetTimestamp()}).Error)
+		setting.SetModelWeeklyShareEnabled(true)
+		service.ResetModelWeeklyShareCaches()
+		recorder, downstream := runModelWeeklyShareRequest(t, `{"model":"share-model","messages":[]}`)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, 0, *downstream)
+	})
 }
