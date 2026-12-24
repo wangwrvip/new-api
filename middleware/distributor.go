@@ -98,7 +98,7 @@ func Distribute() func(c *gin.Context) {
 				}
 			}
 		}
-		if modelRequest.Model != "" {
+		if (pinned || shouldSelectChannel) && modelRequest.Model != "" {
 			resolvedModel := helper.ResolveBillingModelName(modelRequest.Model)
 			decision := service.DecideModelWeeklyShare(c, c.GetInt("id"), resolvedModel, service.ModelWeeklyShareMainLoopRequest(c))
 			if decision.Outcome != service.WeeklyShareOutcomeAllow {

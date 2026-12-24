@@ -1,7 +1,6 @@
 package service
 
 import (
-	"errors"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -160,7 +159,7 @@ func weeklyShareWeekEndUnix(weekStart int64) int64 {
 	return time.Unix(weekStart, 0).In(time.Local).AddDate(0, 0, 7).Unix()
 }
 
-func getWeeklyShareSpent(c *gin.Context, userId int, resolvedModel string) (capPercent int, entry weeklyShareUsageEntry, ok bool) {
+func getWeeklyShareSpent(userId int, resolvedModel string) (capPercent int, entry weeklyShareUsageEntry, ok bool) {
 	if userId <= 0 || resolvedModel == "" || !setting.GetModelWeeklyShareEnabled() {
 		return 0, entry, false
 	}
@@ -204,7 +203,6 @@ func getWeeklyShareSpent(c *gin.Context, userId int, resolvedModel string) (capP
 	if !entry.HasActiveSubscription || entry.Quota <= 0 {
 		return capPercent, entry, false
 	}
-	_ = c
 	return capPercent, entry, true
 }
 
@@ -239,7 +237,7 @@ func weeklyShareStateLock(key string) *sync.Mutex {
 // backend query fails.
 func DecideModelWeeklyShare(c *gin.Context, userId int, resolvedModel string, mainLoop bool) WeeklyShareDecision {
 	allowDecision := WeeklyShareDecision{Outcome: WeeklyShareOutcomeAllow, NextState: WeeklyShareStateNormal, ModelName: resolvedModel}
-	capPercent, entry, ok := getWeeklyShareSpent(c, userId, resolvedModel)
+	capPercent, entry, ok := getWeeklyShareSpent(userId, resolvedModel)
 	if !ok {
 		return allowDecision
 	}
@@ -396,5 +394,3 @@ func ModelWeeklyShareMessage(c *gin.Context, d WeeklyShareDecision) string {
 	}
 	return i18n.T(c, key, params)
 }
-
-var _ = errors.New
