@@ -34,13 +34,27 @@ type ModelRequest struct {
 
 // isTaskSubmissionRequest reports whether the request is routed to an
 // asynchronous task submit handler (RelayTask or RelayTaskPluginEndpoint
-// with a task plugin). Those entries are outside the weekly share limit;
-// their consumption still counts toward later usage totals.
+// with a task plugin, including legacy Midjourney submissions). Those entries
+// are outside the weekly share limit; their consumption still counts toward
+// later usage totals.
 func isTaskSubmissionRequest(c *gin.Context) bool {
 	if c == nil || c.Request == nil {
 		return false
 	}
-	if c.GetInt("relay_mode") == relayconstant.RelayModeVideoSubmit {
+	switch c.GetInt("relay_mode") {
+	case relayconstant.RelayModeVideoSubmit,
+		relayconstant.RelayModeMidjourneyImagine,
+		relayconstant.RelayModeMidjourneyDescribe,
+		relayconstant.RelayModeMidjourneyBlend,
+		relayconstant.RelayModeMidjourneyChange,
+		relayconstant.RelayModeMidjourneySimpleChange,
+		relayconstant.RelayModeMidjourneyAction,
+		relayconstant.RelayModeMidjourneyModal,
+		relayconstant.RelayModeMidjourneyShorten,
+		relayconstant.RelayModeSwapFace,
+		relayconstant.RelayModeMidjourneyUpload,
+		relayconstant.RelayModeMidjourneyVideo,
+		relayconstant.RelayModeMidjourneyEdits:
 		return true
 	}
 	if c.GetString("resolved_task_model") != "" {

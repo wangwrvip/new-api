@@ -571,9 +571,9 @@ func setupModelWeeklyShareDistributionTest(t *testing.T) {
 		require.NoError(t, setting.UpdateModelWeeklyShareWarnPercent(strconv.Itoa(previousWarn)))
 		require.NoError(t, sqlDB.Close())
 	})
-	channel := model.Channel{Name: "weekly-share-channel", Type: constant.ChannelTypeOpenAI, Key: "sk-test", Status: common.ChannelStatusEnabled, Group: "default", Models: "share-model,other-model"}
+	channel := model.Channel{Name: "weekly-share-channel", Type: constant.ChannelTypeOpenAI, Key: "sk-test", Status: common.ChannelStatusEnabled, Group: "default", Models: "share-model,other-model,mj_imagine,swap_face,mj_upscale,mj_video,mj_upload"}
 	require.NoError(t, database.Create(&channel).Error)
-	for _, modelName := range []string{"share-model", "other-model"} {
+	for _, modelName := range []string{"share-model", "other-model", "mj_imagine", "swap_face", "mj_upscale", "mj_video", "mj_upload"} {
 		require.NoError(t, database.Create(&model.Ability{Group: "default", Model: modelName, ChannelId: channel.Id, Enabled: true, Weight: 1}).Error)
 	}
 	require.NoError(t, database.Create(&model.Model{ModelName: "share-model", WeeklySharePercent: 60, Status: 1}).Error)
@@ -724,6 +724,70 @@ func TestDistributeModelWeeklyShareExemptsTaskSubmission(t *testing.T) {
 	recorder, downstream := runModelWeeklyShareRequest(t, `{"model":"share-model","messages":[]}`)
 	assert.Equal(t, http.StatusForbidden, recorder.Code)
 	assert.Equal(t, 0, *downstream)
+}
+
+func TestDistributeModelWeeklyShareExemptsMidjourneySubmission(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name  string
+		path  string
+		body  string
+		model string
+	}{
+		{name: "imagine", path: "/mj/submit/imagine", body: `{"prompt":"a cat"}`, model: "mj_imagine"},
+		{name: "mode prefixed imagine", path: "/fast/mj/submit/imagine", body: `{"prompt":"a cat"}`, model: "mj_imagine"},
+		{name: "swap face", path: "/mj/insight-face/swap", body: `{}`, model: "swap_face"},
+		{name: "action", path: "/mj/submit/action", body: `{"customId":"MJ::JOB::upsample::1::abc"}`, model: "mj_upscale"},
+		{name: "video", path: "/mj/submit/video", body: `{}`, model: "mj_video"},
+		{name: "upload discord images", path: "/mj/submit/upload-discord-images", body: `{}`, model: "mj_upload"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupModelWeeklyShareDistributionTest(t)
+			require.NoError(t, model.DB.Create(&model.Model{ModelName: "mj_", NameRule: model.NameRulePrefix, WeeklySharePercent: 60, Status: 1}).Error)
+			require.NoError(t, model.DB.Create(&model.Model{ModelName: "swap_face", WeeklySharePercent: 60, Status: 1}).Error)
+			require.NoError(t, model.DB.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: tc.model, Quota: 60001, CreatedAt: common.GetTimestamp()}).Error)
+			setting.SetModelWeeklyShareEnabled(true)
+			service.ResetModelWeeklyShareCaches()
+			downstream := 0
+			router := gin.New()
+			router.POST(tc.path, func(c *gin.Context) {
+				c.Set("id", 1)
+				c.Set("username", "weekly-share-user")
+				common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+			}, Distribute(), func(c *gin.Context) { downstream++; c.Status(http.StatusOK) })
+			request := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			assert.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			assert.Equal(t, 1, downstream)
+		})
+	}
+	t.Run("midjourney usage still counts for normal requests", func(t *testing.T) {
+		setupModelWeeklyShareDistributionTest(t)
+		require.NoError(t, model.DB.Create(&model.Model{ModelName: "mj_", NameRule: model.NameRulePrefix, WeeklySharePercent: 60, Status: 1}).Error)
+		require.NoError(t, model.DB.Create(&model.Log{UserId: 1, Type: model.LogTypeConsume, ModelName: "mj_imagine", Quota: 60001, CreatedAt: common.GetTimestamp()}).Error)
+		setting.SetModelWeeklyShareEnabled(true)
+		service.ResetModelWeeklyShareCaches()
+		downstream := 0
+		router := gin.New()
+		router.POST("/mj/submit/imagine", func(c *gin.Context) {
+			c.Set("id", 1)
+			c.Set("username", "weekly-share-user")
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		}, Distribute(), func(c *gin.Context) { downstream++; c.Status(http.StatusOK) })
+		request := httptest.NewRequest(http.MethodPost, "/mj/submit/imagine", strings.NewReader(`{"prompt":"a cat"}`))
+		request.Header.Set("Content-Type", "application/json")
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		assert.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		assert.Equal(t, 1, downstream)
+
+		recorder, chatDownstream := runModelWeeklyShareRequest(t, `{"model":"mj_imagine","messages":[]}`)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, 0, *chatDownstream)
+		assert.Contains(t, recorder.Body.String(), "model_weekly_share_exceeded")
+	})
 }
 
 func TestDistributeModelWeeklySharePinnedChannelAndPrefixRule(t *testing.T) {

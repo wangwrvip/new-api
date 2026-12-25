@@ -26,7 +26,7 @@
 - 不在模型回复里插入文字，不发站外推送。
 - 不做控制台的「本周占比」展示页（以后可以作为补充）。
 - 不做按用户、按分组、按令牌的差异化上限；不支持在占比配置中写通配符。
-- 不拦截异步任务入口（`router/task-router.go` 的 `/v1/tasks` 等）。这些请求不经过本检查，它们的用量照常计入总量。
+- 不拦截异步任务入口（`router/task-router.go` 的 `/v1/tasks` 等）与 Midjourney 提交入口（`/mj/submit/*`、`/mj/insight-face/swap`、`/:mode/mj/...`）。这些请求不经过本检查，它们的用量照常计入总量。
 - 不区分管理员与普通用户，规则对所有用户一视同仁。
 - 不支持 gizmo 类模型：它们在消费日志里被改写成 `gpt-4-gizmo-*` 这样的通配名，没法按单个模型统计。
 - 纯钱包余额用户不受限制，不按钱包余额计算额度。
@@ -182,7 +182,7 @@
 
 两个入口，都是紧随各自的模型权限检查之后。这时用户和模型都已确定，还没选渠道、没扣费。
 
-- **HTTP 入口**：`middleware/distributor.go` 的 `Distribute()`，紧跟令牌模型权限检查；固定渠道（pinned）的请求也检查；异步任务提交请求（`relay_mode == RelayModeVideoSubmit`，或已标记 `resolved_task_model` / `task_request` / `task_plugin_key` / `expected_task_plugin_key`）豁免，其消费仍计入 S。
+- **HTTP 入口**：`middleware/distributor.go` 的 `Distribute()`，紧跟令牌模型权限检查；固定渠道（pinned）的请求也检查；异步任务提交请求（`relay_mode == RelayModeVideoSubmit`，或已标记 `resolved_task_model` / `task_request` / `task_plugin_key` / `expected_task_plugin_key`）与 Midjourney 提交类 `relay_mode`（`RelayModeMidjourneyImagine`、`RelayModeMidjourneyDescribe`、`RelayModeMidjourneyBlend`、`RelayModeMidjourneyChange`、`RelayModeMidjourneySimpleChange`、`RelayModeMidjourneyAction`、`RelayModeMidjourneyModal`、`RelayModeMidjourneyShorten`、`RelayModeSwapFace`、`RelayModeMidjourneyUpload`、`RelayModeMidjourneyVideo`、`RelayModeMidjourneyEdits`，覆盖 `/mj/submit/*`、`/mj/insight-face/swap`、`/:mode/mj/...`）豁免，其消费仍计入 S。
 - **Responses 的 WebSocket 入口**：`GET /v1/responses` 不经过 `Distribute()`，每个 `response.create` 事件在 `relay/responses_websocket.go` 的 `runCall` 中先调 `checkResponsesWSModelAccess`，再调 `checkResponsesWSModelWeeklyShare`。报错走该入口现有的错误渲染方式（403，`ErrOptionWithSkipRetry`）。
 
 判断逻辑是同一份代码，两个入口都调用 `service.DecideModelWeeklyShare`。
@@ -222,4 +222,4 @@
 10. 规则对所有用户生效，管理员也不例外。
 11. 消费日志关闭或日志库出错时放行。
 12. 控制台的「本周占比」展示页这次不做。
-13. Responses 的 WebSocket 入口也拦截，异步任务入口不拦截；固定渠道的请求也检查。`Distribute()` 用 `isTaskSubmissionRequest` 豁免经它到达 `RelayTask`/`RelayTaskPluginEndpoint` 的异步任务提交。
+13. Responses 的 WebSocket 入口也拦截，异步任务入口（含 Midjourney 提交接口）不拦截；固定渠道的请求也检查。`Distribute()` 用 `isTaskSubmissionRequest` 豁免经它到达 `RelayTask`/`RelayTaskPluginEndpoint` 的异步任务提交以及 Midjourney 提交类 `relay_mode`。
