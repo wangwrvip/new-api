@@ -1,8 +1,10 @@
 package model
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1312,6 +1314,16 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 	return tx.Save(sub).Error
 }
 
+// effectiveSubscriptionLossTime returns when unused quota of the subscription
+// would be lost: the next reset time for resetting subscriptions, otherwise the
+// subscription end time.
+func effectiveSubscriptionLossTime(sub UserSubscription) int64 {
+	if sub.NextResetTime > 0 {
+		return sub.NextResetTime
+	}
+	return sub.EndTime
+}
+
 // PreConsumeUserSubscription pre-consumes from any active subscription total quota.
 func PreConsumeUserSubscription(requestId string, userId int, modelName string, quotaType int, amount int64) (*SubscriptionPreConsumeResult, error) {
 	if userId <= 0 {
@@ -1359,6 +1371,17 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 		if len(subs) == 0 {
 			return errors.New("no active subscription")
 		}
+		// Use the subscription whose quota is lost first: a resetting
+		// subscription counts its next reset time, otherwise its end time.
+		slices.SortFunc(subs, func(a, b UserSubscription) int {
+			if c := cmp.Compare(effectiveSubscriptionLossTime(a), effectiveSubscriptionLossTime(b)); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(a.EndTime, b.EndTime); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.Id, b.Id)
+		})
 		for _, candidate := range subs {
 			sub := candidate
 			plan, err := getSubscriptionPlanByIdTx(tx, sub.PlanId)

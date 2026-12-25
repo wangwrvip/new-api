@@ -199,3 +199,91 @@ func TestAdminResetPlanSubscriptionsNoMatchSucceeds(t *testing.T) {
 	assert.Zero(t, result.UserCount)
 	assert.Empty(t, result.AffectedUserIds)
 }
+
+func TestPreConsumeUserSubscriptionSelectsEarliestEffectiveLossTime(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, DB.AutoMigrate(&SubscriptionPreConsumeRecord{}))
+	t.Cleanup(func() {
+		DB.Exec("DELETE FROM subscription_pre_consume_records")
+	})
+	now := GetDBTimestamp()
+
+	plan := &SubscriptionPlan{
+		Id:               9701,
+		Title:            "Multiple",
+		PriceAmount:      10,
+		DurationUnit:     SubscriptionDurationMonth,
+		DurationValue:    1,
+		TotalAmount:      1000,
+		QuotaResetPeriod: SubscriptionResetNever,
+	}
+	seedSubscriptionResetPlan(t, plan)
+	seed := func(id, userId int, endTime, nextReset, used int64) *UserSubscription {
+		sub := &UserSubscription{
+			Id:            id,
+			UserId:        userId,
+			PlanId:        plan.Id,
+			AmountTotal:   1000,
+			AmountUsed:    used,
+			StartTime:     now - 3600,
+			EndTime:       endTime,
+			Status:        "active",
+			NextResetTime: nextReset,
+		}
+		seedSubscriptionResetSub(t, sub)
+		return sub
+	}
+
+	t.Run("closer reset wins over earlier end time", func(t *testing.T) {
+		seed(9801, 501, now+10000, now+100, 0)
+		seed(9802, 501, now+2000, now+500, 0)
+		res, err := PreConsumeUserSubscription("req-closer-reset", 501, "m", 0, 100)
+		require.NoError(t, err)
+		assert.Equal(t, 9801, res.UserSubscriptionId)
+	})
+	t.Run("non resetting subscription uses end time in the same ordering", func(t *testing.T) {
+		seed(9811, 502, now+300, 0, 0)
+		seed(9812, 502, now+2000, now+500, 0)
+		res, err := PreConsumeUserSubscription("req-non-reset", 502, "m", 0, 100)
+		require.NoError(t, err)
+		assert.Equal(t, 9811, res.UserSubscriptionId)
+	})
+	t.Run("ties break by end time then id", func(t *testing.T) {
+		seed(9821, 503, now+2000, now+500, 0)
+		seed(9822, 503, now+1000, now+500, 0)
+		seed(9823, 503, now+1000, now+500, 0)
+		res, err := PreConsumeUserSubscription("req-tie", 503, "m", 0, 100)
+		require.NoError(t, err)
+		assert.Equal(t, 9822, res.UserSubscriptionId)
+	})
+	t.Run("falls through when earliest remaining quota is insufficient", func(t *testing.T) {
+		seed(9831, 504, now+10000, now+100, 950)
+		seed(9832, 504, now+2000, now+500, 0)
+		res, err := PreConsumeUserSubscription("req-fallthrough", 504, "m", 0, 100)
+		require.NoError(t, err)
+		assert.Equal(t, 9832, res.UserSubscriptionId)
+		assert.EqualValues(t, 100, getSubscriptionResetSub(t, 9832).AmountUsed)
+	})
+	t.Run("inactive subscriptions are ignored", func(t *testing.T) {
+		seed(9841, 505, now-1, now-100, 0)
+		cancelled := seed(9842, 505, now+100, now+100, 0)
+		cancelled.Status = "cancelled"
+		require.NoError(t, DB.Save(cancelled).Error)
+		seed(9843, 505, now+2000, now+500, 0)
+		res, err := PreConsumeUserSubscription("req-inactive", 505, "m", 0, 100)
+		require.NoError(t, err)
+		assert.Equal(t, 9843, res.UserSubscriptionId)
+	})
+	t.Run("same request id keeps its original subscription", func(t *testing.T) {
+		seed(9851, 506, now+10000, now+500, 0)
+		seed(9852, 506, now+2000, now+100, 0)
+		first, err := PreConsumeUserSubscription("req-idempotent", 506, "m", 0, 100)
+		require.NoError(t, err)
+		assert.Equal(t, 9852, first.UserSubscriptionId)
+		second, err := PreConsumeUserSubscription("req-idempotent", 506, "m", 0, 100)
+		require.NoError(t, err)
+		assert.Equal(t, 9852, second.UserSubscriptionId)
+		assert.EqualValues(t, 100, second.PreConsumed)
+		assert.EqualValues(t, 100, getSubscriptionResetSub(t, 9852).AmountUsed)
+	})
+}

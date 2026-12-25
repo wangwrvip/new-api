@@ -1,0 +1,6 @@
+{
+  "openspec_proposal": "openspec/changes/earliest-reset-subscription-first/proposal.md",
+  "openspec_design": "openspec/changes/earliest-reset-subscription-first/design.md",
+  "openspec_tasks": "openspec/changes/earliest-reset-subscription-first/tasks.md",
+  "openspec_delta_spec": "openspec/changes/earliest-reset-subscription-first/specs/subscription-quota-selection/spec.md"
+}
