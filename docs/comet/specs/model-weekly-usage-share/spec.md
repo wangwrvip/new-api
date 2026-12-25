@@ -17,6 +17,7 @@
 - 状态按（用户、模型、周）记录，取值为 `normal`、`warned`、`blocked`：拒绝为提醒后转 `warned`；超过上限转 `blocked`；`warned` 或 `blocked` 在占用率回落到提醒线以下（包括额度 Q 增大导致的回落）后转 `normal` 并放行；进入下一自然周后状态与累计消费自然清零。
 - 多个主循环请求并发同时跨过提醒线时，只有一个请求被拒绝为提醒。
 - HTTP 入口在 `Distribute()` 中、令牌模型权限检查之后、选择渠道与计费之前执行占比检查；请求固定到某个渠道时同样执行。
+- 异步任务提交入口不执行占比检查，直接放行：经 `Distribute()` 到达的异步任务提交（`relay_mode` 为 `RelayModeVideoSubmit`，或带有 `resolved_task_model`、`task_request`、`task_plugin_key`、`expected_task_plugin_key` 上下文），以及 Midjourney 提交类 `relay_mode`（`RelayModeMidjourneyImagine`、`RelayModeMidjourneyDescribe`、`RelayModeMidjourneyBlend`、`RelayModeMidjourneyChange`、`RelayModeMidjourneySimpleChange`、`RelayModeMidjourneyAction`、`RelayModeMidjourneyModal`、`RelayModeMidjourneyShorten`、`RelayModeSwapFace`、`RelayModeMidjourneyUpload`、`RelayModeMidjourneyVideo`、`RelayModeMidjourneyEdits`），覆盖 `/mj/submit/*`、`/mj/insight-face/swap` 与 `/:mode/mj/...` 路由。被豁免入口的消费仍按消费日志计入 S。
 - Responses WebSocket 入口在每个 `response.create` 的 `runCall` 中、`checkResponsesWSModelAccess` 之后、计费准备之前执行同一判断，返回 403 且不可重试。
 - 消费日志关闭或日志库查询出错时请求放行；查询出错时写入服务器错误日志。
 - 用量、订阅额度与模型占比缓存约 60 秒刷新，按周生成新键。
@@ -27,7 +28,7 @@
 
 - 不自动把请求改发给其他模型，不做模型映射或渠道切换。
 - 不在模型回复中插入文字，不发站外推送。
-- 不拦截异步任务入口，其消费仍计入 S。
+- 不拦截异步任务入口（含 Midjourney 提交入口），其消费仍计入 S。
 - 不做按用户、分组、令牌区分的上限；管理员与普通用户同样受约束。
 - 不支持在占比配置中写通配符；模型按既有元数据匹配规则解析。
 - 不支持日志中被记为 `gpt-4-gizmo-*` 通配名的模型。
@@ -96,3 +97,9 @@
 验收：A10
 
 给定多个主循环请求并发同时跨过提醒线，只有一个得到提醒拒绝，其余正常放行。
+
+### Scenario: Midjourney 提交入口豁免
+
+验收：A11
+
+给定 `mj_imagine` 的 `weekly_share_percent` 为 60、用户有生效订阅 `amount_total=100000`、本周 `mj_imagine` 消费 60001（超过上限），`POST /mj/submit/imagine` 与 `POST /fast/mj/submit/imagine` 仍放行并进入下游处理，不返回 403；`POST /mj/insight-face/swap`、`POST /mj/submit/action`、`POST /mj/submit/video`、`POST /mj/submit/upload-discord-images` 等提交路由同样豁免；同时普通 `POST /v1/chat/completions` 对超限的 `share-model` 仍返回 403，且 Midjourney 提交的消费日志仍计入该用户后续普通请求的 S。

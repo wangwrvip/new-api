@@ -1,0 +1,454 @@
+schema: comet.native.v4
+name: mj-weekly-share-exemption
+language: zh-CN
+phase: archive
+status: done
+state_version: 8
+brief: brief.md
+document_constraints_version: 3
+shape_confirmation_hash: f24caa8e66f7e8c7214c73fd048ac080caf7a28672a77e8621a64167731f8b8c
+spec_changes:
+  - capability: model-weekly-usage-share
+    operation: modify
+    source: specs/model-weekly-usage-share/spec.md
+workspace:
+  isolation: current
+  change_branch: main
+  target_branch: main
+  finish: null
+loop:
+  stage: done
+  goal_cycle: 1
+  iteration: 1
+  attempt: 1
+  retry_epoch: 0
+  failed_iteration_count: 0
+  no_progress_count: 0
+  execution_failure_count: 0
+  previous_unresolved_ids: []
+  next_action: null
+acceptance:
+  - id: A1
+    source: brief.md
+    text: 模型 `share-model` 在模型记录中配置占比 60%，用户有生效订阅 `amount_total=100000`，本周该模型消费
+      60001 时，请求 `share-model` 返回 403、错误码 `model_weekly_share_exceeded`，提示含模型名与
+      `60%`，请求不进入下游处理也不扣费。
+    result: passed
+    reason:
+      text: TestDistributeModelWeeklyShare 'over cap blocks' and
+        TestVerifierExactCapWarnOnceThroughDistribute confirm 403
+        model_weekly_share_exceeded with model name and 60% at S=60001,
+        Q=100000, P=60, downstream=0; Decision code and abortWithOpenAiMessage
+        path never reach channel selection/billing. Also verified with
+        mj_imagine/swap_face/mj_upscale over cap on normal chat requests.
+      truncated: false
+  - id: A2
+    source: brief.md
+    text: 同一用户本周该模型消费 60000（恰好 60%，未超过上限）时，带非空 `tools` 的请求被拒绝一次并返回
+      `model_weekly_share_warning`，提示先压缩上下文；随后再次请求成功，不再提醒。
+    result: passed
+    reason:
+      text: "Overlay TestVerifierExactCapWarnOnceThroughDistribute: S=60000 with
+        non-empty tools returns 403 model_weekly_share_warning containing
+        请先压缩上下文, then second identical request returns 200 and reaches
+        downstream. Existing TestDistributeModelWeeklyShare 'main loop at warn
+        line warns once' and state table 'normal at exact cap warns once' also
+        pass."
+      truncated: false
+  - id: A3
+    source: brief.md
+    text: 占比达到提醒线（60%×80%=48%，即消费 48000）但未超过上限时，无 `tools` 或 `tools`
+      为空数组的请求直接放行且不消耗提醒；之后第一个带非空 `tools` 的请求才被提醒一次。
+    result: passed
+    reason:
+      text: "TestDistributeModelWeeklyShareWarningOnceAndConsumedByMainLoop and state
+        table confirm at S=48000 (48%): no-tools and tools:[] requests pass with
+        downstream=1 and state stays normal; first subsequent non-empty tools
+        request is warned once (403 model_weekly_share_warning)."
+      truncated: false
+  - id: A4
+    source: brief.md
+    text: 没有生效订阅套餐的用户即使该模型配置了占比也直接放行；已处于 `blocked` 的用户新增生效订阅使额度 Q
+      增大、占用率低于提醒线后，请求恢复放行并回到 `normal`。
+    result: passed
+    reason:
+      text: Overlay
+        TestVerifierNoSubscriptionAndZeroQuotaAndCapBoundsThroughDistribute
+        (expired-only subscription allows), service
+        TestDecideModelWeeklyShareNoSubscriptionAllowsEvenWithWallet, and
+        TestVerifierBlockedRecoversAfterNewSubscriptionThroughDistribute
+        (blocked then added active subscription Q=1,000,000 with cache reset ->
+        200 downstream=1) confirm allow and recovery to normal.
+      truncated: false
+  - id: A5
+    source: brief.md
+    text: 请求模型名带修饰后缀（如 `share-model@thinking:on`）解析到与消费日志一致的计费名
+      `share-model`，按该模型记录的占比判断并共用本周消费；未配置占比、占比为 0 或 100 的模型不检查。
+    result: passed
+    reason:
+      text: TestDistributeModelWeeklyShare 'modifier suffix resolves to the same model
+        record' and overlay TestVerifierSuffixModelSharesSpendThroughDistribute
+        confirm share-model@thinking:on resolves to share-model and shares
+        weekly spend (warn at 48000, then allow). Cap bounds 0/100 allow via
+        overlay after cache invalidation; prefix metadata rule covered by
+        TestDistributeModelWeeklySharePinnedChannelAndPrefixRule.
+      truncated: false
+  - id: A6
+    source: brief.md
+    text: 生效订阅的 `amount_total = 0` 导致 `Q <= 0` 时直接放行，不做除零或拦截。
+    result: passed
+    reason:
+      text: Overlay subtest 'zero amount_total allows' passes with AmountTotal=0 and
+        S=99999. Service TestDecideModelWeeklyShareSubscriptionQuotaAndZeroQuota
+        and state table 'zero quota allows' also pass; code returns allow when
+        entry.Quota <= 0 without dividing.
+      truncated: false
+  - id: A7
+    source: brief.md
+    text: 功能未启用、消费日志关闭或日志库查询出错时放行（查询出错另写服务器日志），网关行为与现状一致。
+    result: passed
+    reason:
+      text: "Overlay TestVerifierLogConsumeOffAndQueryErrorAllowThroughDistribute
+        covers LogConsumeEnabled=false and LOG_DB query error (dropped logs
+        table): both return 200 downstream=1. Service
+        TestDecideModelWeeklyShareAllowsOnLogQueryError logs 'model weekly share
+        usage query failed' and allows; disabled setting covered in
+        TestDistributeModelWeeklyShare 'disabled allows'."
+      truncated: false
+  - id: A8
+    source: brief.md
+    text: Responses WebSocket 入口的 `response.create` 与 HTTP 入口判断一致：达到上限或提醒条件时返回 403
+      且错误不可重试，未进入计费准备。
+    result: passed
+    reason:
+      text: "relay/responses_websocket.go runCall calls
+        checkResponsesWSModelWeeklyShare immediately after
+        checkResponsesWSModelAccess and before PrepareRequestBilling (line
+        297-313). TestCheckResponsesWSModelWeeklyShare passes: over-cap returns
+        403 model_weekly_share_exceeded, ShouldRetryRelayError false, warn-line
+        background allow then main-loop warn once then allow, disabled allows."
+      truncated: false
+  - id: A9
+    source: brief.md
+    text: 在控制台「模型」页面编辑模型可设置并保存「每周额度占比 (%)」，保存后下一次请求按新值判断，创建与更新时拒绝小于 0 或大于 100
+      的值；「系统设置 → 安全」区块可开关总开关与提醒线，消费日志关闭时显示不会生效的警告。
+    result: passed
+    reason:
+      text: controller/model_meta.go validates WeeklySharePercent on create/update via
+        ValidateWeeklySharePercent; controller/model_management_test.go sqlite
+        subtest passes (rejects -1/101/1000 without changing record, saves 60/45
+        and GetModelWeeklyShareCap reflects new value via RefreshPricing cache
+        invalidation). Frontend metadata-editing.test.tsx and
+        model-weekly-share-section.test.tsx pass (16 tests), including warning
+        when usage logs disabled, switch/warn threshold validation, and locale
+        keys present in 7 language files. Backend option validation
+        TestValidateOptionValueChecksModelWeeklyShareWarnPercent passes.
+      truncated: false
+  - id: A10
+    source: brief.md
+    text: 多个主循环请求并发同时跨过提醒线时，只有一个得到提醒拒绝。
+    result: passed
+    reason:
+      text: service TestDecideModelWeeklyShareWarnsOnceUnderConcurrency (8 goroutines
+        at S=48000) asserts exactly 1 warn; state cache guarded by per-key mutex
+        weeklyShareStateLock.
+      truncated: false
+  - id: A11
+    source: brief.md
+    text: Midjourney 异步任务提交接口不受占比限制：`mj_imagine` 配置占比 60%、用户有生效订阅
+      `amount_total=100000`、本周 `mj_imagine` 消费 60001（超过上限）时，`POST
+      /mj/submit/imagine` 与 `POST /fast/mj/submit/imagine` 仍放行且进入下游处理，不返回
+      403；`POST /mj/insight-face/swap`、`POST /mj/submit/action`、`POST
+      /mj/submit/video`、`POST /mj/submit/upload-discord-images` 等提交路由同样豁免；同时普通
+      `POST /v1/chat/completions` 对超限的 `share-model` 仍返回 403，且 Midjourney
+      提交的消费日志仍计入该用户后续普通请求的 S。
+    result: passed
+    reason:
+      text: TestDistributeModelWeeklyShareExemptsMidjourneySubmission passes (imagine,
+        /fast/mj/submit/imagine, /mj/insight-face/swap, /mj/submit/action with
+        customId MJ::JOB::upsample::1::abc -> mj_upscale, /mj/submit/video,
+        /mj/submit/upload-discord-images; all 200 downstream=1; midjourney usage
+        still counts for normal chat request -> 403
+        model_weekly_share_exceeded). Overlay tests additionally verified
+        describe, blend, change, simple-change, modal, shorten, edits,
+        /fast/mj/submit/video, /fast/mj/insight-face/swap,
+        /fast/mj/submit/upload-discord-images, action variation/reroll -> all
+        200 downstream=1; MJ query routes /mj/task/:id/fetch,
+        /mj/task/:id/image-seed, /mj/task/list-by-condition,
+        /fast/mj/task/:id/fetch pass with downstream=1
+        (shouldSelectChannel=false, no model); other async exemptions
+        /v1/videos, /v1/video/generations, /v1/tasks/plugin pass; pinned normal
+        request still blocked. isTaskSubmissionRequest lists all 12 MJ
+        submission relay modes plus VideoSubmit.
+      truncated: false
+builder_handoff:
+  candidate_id: 1456b444-0a08-4ed7-8726-a5b6469f31ef
+  identity_provider: skill-coordinated
+  builder_execution_ref: skill-coordinated:builder:3493459f-37e6-4f5e-821f-073513737a2b
+  iteration: 1
+  summary:
+    text: 补充 Midjourney 提交接口豁免：isTaskSubmissionRequest 增加 12 个 Midjourney 提交类
+      relay_mode；新增 TestDistributeModelWeeklyShareExemptsMidjourneySubmission（6
+      个提交路由 + 普通请求仍拦截）；更新设计文档；中间件全量测试通过。
+    truncated: false
+  addressed_acceptance_ids:
+    - A1
+    - A2
+    - A3
+    - A4
+    - A5
+    - A6
+    - A7
+    - A8
+    - A9
+    - A10
+    - A11
+  acceptance_review:
+    - id: A1
+      status: implemented-with-evidence
+      evidence:
+        - middleware/distributor.go
+        - service/model_weekly_share.go
+        - middleware/distributor_test.go
+      note: （本轮修复）Distribute() 对异步任务提交请求豁免：isTaskSubmissionRequest 判断
+        relay_mode==RelayModeVideoSubmit 或
+        resolved_task_model/task_request/task_plugin_key/expected_task_plugin_key
+        已存在时跳过占比检查；普通 relay 请求仍检查。测试
+        TestDistributeModelWeeklyShareExemptsTaskSubmission 覆盖
+        /v1/videos、/v1/video/generations、/v1/tasks/plugin 超限时放行，并对照普通请求仍 403；另补
+        TestDistributeModelWeeklySharePinnedChannelAndPrefixRule 覆盖 pinned
+        与前缀规则。 本轮补充：Midjourney 提交类 relay_mode 也由 isTaskSubmissionRequest 豁免，见
+        TestDistributeModelWeeklyShareExemptsMidjourneySubmission。
+    - id: A2
+      status: implemented-with-evidence
+      evidence:
+        - service/model_weekly_share.go
+        - middleware/distributor.go
+      note: normal 在提醒线及以上且主循环请求时转 warned
+        并拒绝一次；测试：TestEvaluateWeeklyShareState、TestDistributeModelWeeklyShare/main_loop_at_warn_line_warns_once、TestDistributeModelWeeklyShareWarningOnceAndConsumedByMainLoop。
+    - id: A3
+      status: implemented-with-evidence
+      evidence:
+        - service/model_weekly_share.go
+      note: ModelWeeklyShareMainLoopRequest 仅对非空 tools 返回
+        true；后台请求在提醒区间放行且状态不变，提醒机会保留；测试：TestModelWeeklyShareMainLoopRequest、TestDistributeModelWeeklyShare/background_request_does_not_consume_warning_then_main_loop_warns。
+    - id: A4
+      status: implemented-with-evidence
+      evidence:
+        - model/model_weekly_share.go
+        - service/model_weekly_share.go
+      note: 无生效订阅时 getWeeklyShareSpent 返回 ok=false
+        放行；GetUserActiveSubscriptionTotalAmount 仅统计 status=active 且
+        end_time>now；新增订阅后 Q 增大使
+        blocked→normal；测试：TestDecideModelWeeklyShareNoSubscriptionAllowsEvenWithWallet、TestDecideModelWeeklyShareMidWeekSubscriptionLiftsBlocked。
+    - id: A5
+      status: implemented-with-evidence
+      evidence:
+        - relay/helper/price.go
+        - model/model_weekly_share.go
+        - service/model_weekly_share.go
+      note: 请求名经 helper.ResolveBillingModelName 解析为计费名，GetModelWeeklySharePercent 用
+        resolveModelMetadata 精确优先再前缀/后缀/包含匹配；0/100
+        不检查；测试：TestDistributeModelWeeklyShare/modifier_suffix_resolves_to_the_same_model_record、TestDecideModelWeeklyShareAllowsWhenDisabledOrUnconfigured。
+    - id: A6
+      status: implemented-with-evidence
+      evidence:
+        - service/model_weekly_share.go
+      note: getWeeklyShareSpent 在 entry.Quota<=0 时返回 ok=false
+        放行，不做除零；测试：TestDecideModelWeeklyShareSubscriptionQuotaAndZeroQuota、TestEvaluateWeeklyShareState/zero_quota_allows。
+    - id: A7
+      status: implemented-with-evidence
+      evidence:
+        - service/model_weekly_share.go
+      note: （本轮增强）TestDecideModelWeeklyShareAllowsOnLogQueryError 现先创建 share-model 占比
+        60 的模型记录与生效订阅，再把 LOG_DB 置空，真实走日志查询失败分支并断言 SysError 后放行；另测
+        LogConsumeEnabled=false 放行。
+    - id: A8
+      status: implemented-with-evidence
+      evidence:
+        - relay/responses_websocket.go
+      note: runCall 在 checkResponsesWSModelAccess 之后调用
+        checkResponsesWSModelWeeklyShare，403 +
+        ErrOptionWithSkipRetry；测试：relay/responses_websocket_test.go
+        TestCheckResponsesWSModelWeeklyShare。
+    - id: A9
+      status: implemented-with-evidence
+      evidence:
+        - web/src/features/models/lib/model-form.ts
+        - web/src/features/models/components/drawers/model-mutate-drawer.tsx
+        - web/src/features/system-settings/request-limits/model-weekly-share-section.tsx
+        - controller/model_meta.go
+        - model/pricing_refresh.go
+        - model/model_weekly_share.go
+      note: （本轮修复）模型 weekly_share_percent 缓存已移入 model.GetModelWeeklyShareCap，并在
+        model.RefreshPricing() 中调用
+        InvalidateModelWeeklyShareCapCache；创建/更新/删除/同步模型都会走
+        RefreshPricing，保存后下一次请求即按新值判断。测试 model_management_test.go
+        metadata_weekly_share_percent_validation_and_persistence 先预热缓存再保存 45 并断言
+        Resolve 读到 45；controller 校验 0-100。模型抽屉与安全区块测试、七语言同步不变。 本轮另清理未用 mutex
+        并使占比缓存失效用互斥锁避免并发初始化竞态。
+    - id: A10
+      status: implemented-with-evidence
+      evidence:
+        - service/model_weekly_share.go
+      note: weeklyShareStateLock 按状态键串行化读取-转换-写回，8 并发仅 1 个
+        warn；测试：TestDecideModelWeeklyShareWarnsOnceUnderConcurrency。
+    - id: A11
+      status: implemented-with-evidence
+      evidence:
+        - middleware/distributor.go
+        - middleware/distributor_test.go
+      note: isTaskSubmissionRequest switch 包含
+        RelayModeMidjourneyImagine/Describe/Blend/Change/SimpleChange/Action/Modal/Shorten/SwapFace/Upload/Video/Edits；TestDistributeModelWeeklyShareExemptsMidjourneySubmission
+        覆盖
+        /mj/submit/imagine、/fast/mj/submit/imagine、/mj/insight-face/swap、/mj/submit/action、/mj/submit/video、/mj/submit/upload-discord-images
+        在 mj_imagine 类模型超限时 200 放行，并验证同一用户普通 chat 请求对超限 mj_imagine 仍
+        403，Midjourney 日志仍计入 S。
+  checks:
+    - name:
+        text: go build/vet middleware
+        truncated: false
+      result: passed
+      note:
+        text: GOWORK=off go build ./middleware/ && GOWORK=off go vet ./middleware/
+        truncated: false
+    - name:
+        text: middleware tests
+        truncated: false
+      result: passed
+      note:
+        text: GOWORK=off go test ./middleware/ -count=1 全量通过；-run
+          TestDistributeModelWeeklyShare 含新增 Midjourney 用例
+        truncated: false
+  checks_truncated: false
+  known_limits:
+    - text: PostgreSQL 聚合查询未执行（本机无 TEST_POSTGRES_DSN），只跑 SQLite 单元测试；不声明 MySQL 三库兼容。
+      truncated: false
+    - text: Claude Code 实机连本地网关验证 403 不触发自动重试尚未执行。
+      truncated: false
+    - text: 模型占比按待测试环境当前代码执行，控制台「本周占比」展示页按非目标未做。
+      truncated: false
+  known_limits_truncated: false
+  review: null
+  submitted_at: 2026-12-25T00:05:43.891Z
+blockers: []
+verification:
+  candidate_id: 1456b444-0a08-4ed7-8726-a5b6469f31ef
+  identity_provider: skill-coordinated
+  verifier_execution_ref: skill-coordinated:verifier:09a6da5f-107c-4c25-b07e-255a1f52b26d
+  iteration: 1
+  attempt: 1
+  assurance: skill-coordinated
+  verdict: pass
+  checks:
+    - id: go-build-vet
+      name:
+        text: go-build-vet
+        truncated: false
+      argv_display:
+        - text: -lc
+          truncated: false
+        - text: export PATH=/usr/local/go/bin:$PATH; GOWORK=off go build ./middleware/
+            ./service/ ./relay/ ./controller/ ./model/ ./setting/ && GOWORK=off
+            go vet ./middleware/ ./service/ ./relay/ ./controller/ ./model/
+            ./setting/
+          truncated: false
+      argv_truncated: false
+      cwd_ref: .
+      status: passed
+      exit_code: 0
+      duration_ms: 10263
+    - id: go-weekly-share-tests
+      name:
+        text: go-weekly-share-tests
+        truncated: false
+      argv_display:
+        - text: -lc
+          truncated: false
+        - text: export PATH=/usr/local/go/bin:$PATH; GOWORK=off go test ./middleware/ -run
+            TestDistributeModelWeeklyShare -count=1 && GOWORK=off go test
+            ./service/ -run WeeklyShare -count=1 && GOWORK=off go test ./relay/
+            -run TestCheckResponsesWSModelWeeklyShare -count=1
+          truncated: false
+      argv_truncated: false
+      cwd_ref: .
+      status: passed
+      exit_code: 0
+      duration_ms: 12337
+  summary:
+    text: Independent verification of mj-weekly-share-exemption (candidate
+      1456b444-0a08-4ed7-8726-a5b6469f31ef, commit 17b8219d3). go build
+      ./middleware/ and go vet ./middleware/ pass; full go test ./middleware/
+      passes; TestDistributeModelWeeklyShare -v passes all 7 tests including
+      Midjourney exemption; service WeeklyShare tests, relay
+      TestCheckResponsesWSModelWeeklyShare, controller metadata weekly share
+      sqlite subtest, model option validation, i18n tests, and frontend 16
+      weekly-share tests all pass. Overlay tests under /tmp independently
+      confirmed additional MJ submission routes
+      (describe/blend/change/simple-change/modal/shorten/edits/mode-prefixed
+      variants) are exempt, MJ query routes remain unchecked, MJ logs still
+      count for normal requests, zero-quota/no-subscription/disabled/log-error
+      paths allow, and blocked recovers after subscription increase. All 11
+      acceptance criteria satisfied; no failing scoped evidence. Runtime checks
+      go-build-vet and go-weekly-share-tests were bound passed evidence (exit 0)
+      and corroborated by reruns. Repository untouched (overlay tests lived in
+      /tmp).
+    truncated: false
+  risks:
+    - text: PostgreSQL/MySQL matrix subtests were skipped
+        (TEST_POSTGRES_DSN/TEST_MYSQL_DSN unset); only SQLite DB path verified.
+        Project memory notes owner decided PostgreSQL-only for this feature and
+        not to claim three-DB compatibility, but PostgreSQL aggregation query
+        remains unexecuted in this environment.
+      truncated: false
+    - text: Real Claude Code client against local gateway (403 no auto-retry) was not
+        executed; relies on ErrOptionWithSkipRetry/403 test and existing
+        builder-known-limit.
+      truncated: false
+    - text: isTaskSubmissionRequest exemption relies on relay_mode set by
+        getModelRequest; unknown MJ-like paths with /mj/ substring but
+        unrecognized suffix return invalid parse model 400 before the check,
+        which is existing behavior and not a regression.
+      truncated: false
+  risks_truncated: false
+  completed_at: 2026-12-25T00:21:30.811Z
+history:
+  - goal_cycle: 1
+    iteration: 1
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: Independent verification of mj-weekly-share-exemption (candidate
+        1456b444-0a08-4ed7-8726-a5b6469f31ef, commit 17b8219d3). go build
+        ./middleware/ and go vet ./middleware/ pass; full go test ./middleware/
+        passes; TestDistributeModelWeeklyShare -v passes all 7 tests including
+        Midjourney exemption; service WeeklyShare tests, relay
+        TestCheckResponsesWSModelWeeklyShare, controller metadata weekly share
+        sqlite subtest, model option validation, i18n tests, and frontend 16
+        weekly-share tests all pass. Overlay tests under /tmp independently
+        confirmed additional MJ submission routes
+        (describe/blend/change/simple-change/modal/shorten/edits/mode-prefixed
+        variants) are exempt, MJ query routes remain unchecked, MJ logs still
+        count for normal requests, zero-quota/no-subscription/disabled/log-error
+        paths allow, and blocked recovers after subscription increase. All 11
+        acceptance criteria satisfied; no failing scoped evidence. Runtime
+        checks go-build-vet and go-weekly-share-tests were bound passed evidence
+        (exit 0) and corroborated by reruns. Repository untouched (overlay tests
+        lived in /tmp).
+      truncated: false
+    completed_at: 2026-12-25T00:21:30.811Z
+history_overflow:
+  dropped_entries: 0
+  first_dropped_at: null
+  last_dropped_at: null
+  outcome_counts:
+    pass: 0
+    fail: 0
+    blocked: 0
+    execution-error: 0
+    recovery: 0
+verification_result: pass
+verification_report: verification.md
+archived: true
+created_at: 2026-12-24T10:27:09.122Z
