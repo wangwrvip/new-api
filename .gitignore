@@ -57,3 +57,8 @@ go.work.sum
 
 # Comet/Superpowers 实施计划需要入库（.gitignore 的 plans 规则会误伤）
 !docs/superpowers/plans/
+# >>> Comet managed project state >>>
+!/.comet/
+/.comet/*
+!/.comet/config.yaml
+# <<< Comet managed project state <<<

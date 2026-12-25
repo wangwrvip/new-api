@@ -1,143 +1,73 @@
 # Native 恢复参考
 
-## 上下文恢复顺序
+只读取当前阻塞对应的章节。
 
-每次恢复都从磁盘事实开始：
+## 等待外部输入与监控
 
-1. 读取项目 `.comet/config.yaml`，确认唯一 artifact root 和 `native.clarification_mode`；该字段缺失时使用 `sequential`。若有 `pending_root_move`，先运行 doctor。
-2. 运行只读的 `comet native status`；多个 active change 时读取项目级共享 `.comet/current-change.json`，确认 `workflow: native` 和目标 change，或让用户明确选择。
-3. 对目标 change 运行只读的 `show` 和 `status <change-name> --details`，读取 `comet-state.yaml`、brief、拟议完整规格、verification、有界结构化 findings、`findingsTruncated` 标记和最新 checkpoint。若 findings 被截断，先处理已返回项，再重新读取 details；Verify/Archive 的验收 ID 则按 `acceptancePage.nextCursor` 独立分页取得，不依赖丢失的旧响应。
-4. 目标确认后运行 `comet native select <change-name>` 建立共享 selection；没有单独的 `resume` 命令，且只读命令不会隐式选择 change。
-5. 读取相关 canonical 规格、实现、规则、测试和当前工作区状态。
-6. 根据 phase 执行 Shape、Build、Verify 或 Archive，不依赖聊天记录猜阶段。
+- 暂停条件：相关工作只等待用户答复或外部资料，且没有可执行子任务、没有仍在执行的相关任务，也没有需要定期检查的外部状态时，暂停当前工作的定期监控。保留独立任务及其监控。仍在执行的任务，或仍需查看结果的 CI 和外部作业，继续使用平台的等待或监控功能。
+- 暂停操作：能够确定哪个自动化任务属于当前工作、且平台允许管理时，调用平台功能实际暂停监控，并核对返回状态。返回信息不足时，再查询该自动化任务的状态。无法识别、权限不足或暂停失败时，明确说明监控尚未确认暂停，以及需要用户执行什么操作。停止回复消息不等于停止定期触发任务；不得操作归属不明或无关的自动化。
+- 等待说明：首次进入等待时，一次性告知用户阻塞原因、缺少的资料、实际暂停了哪些监控、哪些任务仍在运行，以及恢复条件。将这些信息、对应监控标识和暂停结果写入已有的任务记录，不另建一种正式文件格式。
+- 恢复条件：收到相关新输入，或确认所需条件已经满足后，重新读取 Runtime 状态，沿用原 change、任务标识和已完成结果，按最新 `continuation` 继续。普通进度消息不能解除阻塞，也不能因此重新分配已经完成的任务。只有仍需定期检查时，才恢复对应监控，并核对是否恢复成功。
+- 区分状态：平台任务空闲或定期监控暂停，不等同于 Runtime 的 `blocked` / `await-user`。只有现有公开命令适用于当前阶段和阻塞原因时，才通过命令更新 Runtime 状态。否则记录任务被什么问题阻塞，并暂停依赖该信息的工作；不得直接修改状态文件，也不得用 Verifier 状态表示缺少实现所需的资料。
 
-状态、Run state、trajectory 或 transaction journal 畸形时停止写入并运行只读 doctor。不要通过手工改 phase 来绕过问题。
+## 故障恢复
 
-## 澄清轮次恢复
+命令已返回具体错误、当前状态和恢复动作时，先按该响应处理。Runner 输入校验失败按[填写命令输入](commands.md#填写命令输入)修正，归档提交或合并失败按[Archive 收尾](workspace.md#archive-收尾)继续，仍在运行的任务保持原标识。没有当前状态、调用中断或现场与响应不一致时，先停止依赖该状态的修改，运行一次 `status --details --json`；状态或恢复记录仍无法解释问题时，再运行只读 `doctor`。只执行 `continuation` 或 `doctor` 明确返回的恢复动作。跨设备状态、本机执行状态、锁和事务始终由 Runtime 管理；无法确定自动恢复是否安全时，保留现场并等待用户决定。
 
-Shape 或 Build 存在 `[blocking]` 时，从 brief 的 Open questions 恢复当前未决事项，不依赖聊天记录重建答案。Sequential 模式恢复一个最上游问题；Batch 模式按已保存编号恢复本轮全部可回答问题。切换配置不会消除已有阻塞项：先把用户答案对应回已保存问题，再按当前 `clarification_mode` 计算下一轮。
+仅等待外部输入时，按[等待外部输入与监控](#等待外部输入与监控)处理，独立工作继续。恢复后重新分配 Supervisor 任务前，必须读取[Supervisor 协作](commands.md#supervisor-协作)；重新启动 Verifier 前，必须读取[Verify 协议](commands.md#verify-协议)，核对当前任务标识、待验收的实现版本和执行状态。
 
-能从仓库、工具或运行环境查明的事实继续由 Agent 调查。宿主支持并行工作时可以并行查证，但恢复不能依赖任何可选的并行能力；调查中的事实只延后依赖它的问题。
+### 工作区
 
-Sequential 模式恢复当前最上游问题，Batch 模式恢复所有仍未回答的编号问题；两者都继续保持 `[blocking]`。全部问题解决后仍要恢复或建立最终共享理解确认；只有用户明确确认后，才能移除该阻塞项并进入 Build。该过程不增加新 phase、change 状态字段或独立决策树文件。
+`status` 会在已登记的 worktree 中查找与当前项目和分支关联的 change，并返回实际工作目录 `workspace.projectRoot`。进入该目录并重新执行 `select`。恢复时沿用找到的 change 和工作目录，不复制 change，也不在其他目录重建同名 change。
 
-长任务在同一 phase 内中断前可写 checkpoint：
+如果项目根目录、分支、工作区类型或 Git 状态与 `comet-state.yaml` 中的记录不一致，Runtime 会阻止写入。Runtime 能安全找到或创建已声明的 worktree 时，按返回动作继续；否则进入阻塞等待用户决定（`disposition: blocked`，recovery action 为 `await-user`）。原目录或分支确实丢失时，由用户决定使用哪个恢复目录、是否从可信备份重建，或是否放弃 change。
 
-```text
-comet native checkpoint <change-name> \
-  --summary <已完成事实> \
-  --next-action <下一动作> \
-  [--artifact <项目相对路径>] \
-  [--expect-revision <n>]
-```
+### 工作流记录与本机执行状态
 
-恢复时先检查 checkpoint 的 freshness。phase、revision 或 manifest 已变化时把它当历史提示，不把旧下一动作强行应用到新状态；Runtime 会在 details 中显式报告 stale 原因。
+`comet-state.yaml` 记录最后一个可以安全恢复的工作流状态。本机 `state.json` 只说明这台机器正在执行什么；如果它缺失、版本落后或属于旧任务，Runtime 会根据 YAML、brief 和目标 Spec 重建。本机状态不能覆盖版本更新的 YAML。
 
-## 普通阶段推进
+- Shape：保持 Shape，继续澄清或确认。
+- Build：如果 Runtime 显示 `repairing`，表示 Verify 未通过后已返回 Build。普通 change 保持当前验收轮次并继续修改；Supervisor Change 按 `repair-child` 添加新的修复子任务，处理尚未通过的验收项（编辑 `children.yaml` 后运行 `comet native next <parent> --summary "<说明>"`，契约变化会让 Runtime 退回 Shape 重新确认），不重新打开已经归档的子任务。
+- Verify（`verify-ready`）：重新运行当前实现所需的检查，并启动新的 Verifier；不沿用旧设备上的通过结果。
+- Archive（`archive-ready`）：先安全返回 Verify，把验收结果重置为待检查（`pending`），再验收已经同步到新设备的实现。
+- 等待用户或阻塞（`await-user` / `blocked`）：恢复原来的阻塞原因、负责处理的人和允许动作，等待对应条件满足后再继续。
+- active 目录中的 `done`：只按 Runtime 返回的动作完成目录移动与清理；尚有 Git 收尾时，按[Archive 收尾](workspace.md#archive-收尾)继续。
+- archive 目录中的 `done`：先核对公开状态中的工作区收尾结果。所选收尾已完成或保留时只读展示；仍报告未完成或 `blocked` 时，按[Archive 收尾](workspace.md#archive-收尾)继续。
 
-`next` 在 change 的 `runtime/transition.json` 先写入 prepared journal，再更新 Run state、`comet-state.yaml`、trajectory 和 checkpoint。全部完成后才删除 journal。
+旧任务的进程、日志连接和 Agent 会话都视为已经丢失，不能根据残留文件猜测它们是否成功。检查已经结束、但 YAML 尚未记录结果时，只能重跑可以安全重复的检查；可能重复产生外部影响的操作，需要等待用户决定。
 
-`status` 和 doctor 会报告未完成 transition。再次运行 `next` 或进入 Archive 时，runtime 会先确定性续做；也可以显式执行：
+`verification.md` 缺失、写入中断或 `generated_from_state_version` 落后时，只根据 YAML 重建报告。YAML 仍是恢复依据；报告版本与状态版本一致后，才能进入 Archive。
 
-```text
-comet native doctor <change-name> --repair --strategy continue
-```
+旧版本的 active change 会以只读状态显示 `migration-required`。使用 `doctor --repair` 或 Runtime 明确返回的迁移命令处理。迁移失败时保留旧文件，等待 Runtime 给出下一步。
 
-普通阶段推进没有 canonical 文件副作用，因此只支持 `continue`，不支持 `rollback`。journal 畸形时保留原文件并停止，不手工拼接状态。
+### 没有聊天记录时跨设备恢复
 
-## Baseline 缺失或不完整
+在没有聊天记录的新设备上恢复时，需要取得同一份已同步项目代码、`comet-state.yaml`、brief 和目标 Spec。如果 change 使用非默认产物目录，还需要同步 `.comet/config.yaml`。
 
-`new` 要求 baseline 完整。Git 项目只评估 tracked 与未被 ignore 的 untracked 文件；ignored 缓存和嵌套仓库内容不会制造省略。
+先停止旧设备上的推进并完成同步。发现 Git 冲突，或同一状态版本出现两份不同内容时，进入阻塞状态并交给用户处理。
 
-若 Runtime 返回 `baseline-snapshot-missing` 或 `baseline-snapshot-incomplete`，不要用当前文件重建 baseline，也不要把它当成 doctor 可自动修复的问题。这会丢失 change 创建以来的历史差异。
+旧设备上尚未同步的代码，不能仅靠工作流状态恢复；同一个 subagent 任务也不能跨设备继续。新设备根据 YAML 中的工作目录、验收轮次、验收结果、阻塞原因、Builder handoff 和下一步，创建新的本机执行任务。如果同步后的实现不完整，新的 Verifier 会指出缺失内容，并返回 Build。
 
-只能从可信备份恢复原 baseline，或保留用户编写的 brief、规格和实现事实后新建 change，重新建立完整 baseline。
+处于 Verify 或待归档状态的 change，在新设备上重新验收属于恢复操作，不增加验收轮次、失败轮次或无进展次数。只有实际启动新的 Verifier 时，Verifier 尝试次数才增加。已经完成的 Shape 和 Build 不会重做，Runtime 也不会扫描整个项目来猜测进度。
 
-## 证据失效与受控回退
+### Verify 未通过与持续无进展
 
-进入 Verify 后，若 brief、拟议规格或项目快照变化，status 会先把失效的 implementation scope 指向受控回退；运行返回的仅含摘要的 `next` 命令回到 Build，再为变化后的 contract 取得重新确认并生成新 scope。进入 Archive 后，implementation scope、verification report 或 check receipt 等任一绑定事实变化也会触发同一回退。不要删除 finding、沿用旧 pass 或手工替换 hash ref。
+Verify 未通过后，读取未通过、暂时无法验证的验收项以及失败检查。完成实际修改后，再提交新的 Builder handoff。只有未解决的问题变少才算有进展；只改说明文字、重复相同检查或再次报告同一原因，不算解决问题。
 
-Archive 必须使用两步预演，不能把一次旧的 ready 判断当作提交授权：
+连续多轮没有进展，或 Verifier 任务多次执行出错时，按 Runtime 返回的阻塞处理动作继续。失败轮次达到 `native.max_verify_failures` 时进入等待用户，让用户选择继续当前目标、修改已经确认的需求或停止。用户确认新的验收清单并开始一轮新目标后，验收失败计数清零。
 
-```text
-comet native archive <change-name> --dry-run
-comet native archive <change-name> --expect-preflight <刚返回的-sha256>
-```
+### 规格与 Archive 冲突
 
-第二步在锁内重算 contract、canonical base、scope、verification、当前 root 冲突与恢复状态；任何变化都会拒绝并要求重新预演。
+如果项目中已经归档的正式 Spec 在当前 change 期间发生变化，重读最新正式 Spec、brief 和当前 change 的完整目标规格，按用户意图改写后执行 Runtime 冲突信息中给出的重新对齐（rebase）动作，再重新实现和验收。并发产生的新内容应保留。
 
-## Verify fail 与修复停止
+两个 active change 同时修改同一功能区域（capability）时，Archive 会进入等待用户。用户决定先归档哪一个，另一个 change 随后重新对齐最新 Spec。
 
-Verify fail 会诚实回到 Build。提交稳定、非敏感的 `--failure-category` 和 `--failed-check` 后，Runtime 先校验 token、数量与边界，再以 failure + contract + scope 形成签名：同签名第二次告警，第三次且 scope 无进展时 manual stop，单个 episode 累计到语义上限时 hard stop。
+Archive 或 change 目录移动中断时，以 `doctor` 返回的事务状态和允许动作作为恢复依据。路径、工作流状态和实际文件互相对不上时，保留两侧现场并等待明确的恢复动作。
 
-- implementation scope 真正变化：说明已有机械进展，普通 Build `next` 结束旧 episode 并自动开始新一轮；之前的 hard stop 不会锁死新实现。
-- scope 未变化但有一个明确新假设：只能使用 status 返回的 signature 和非空摘要做一次 `--override-repair`。
-- 同一签名已 override、或达到 hard stop：不能弱化验证或伪造 pass；保留现场并请用户决定范围、约束或是否停止。
+若工作区收尾结果 `workspaceFinishResult.status` 为阻塞（`blocked`），change 可能已经完成归档或 Git 提交。先执行 `recoveryArgs` 检查实际 Git 状态，再根据返回结果决定下一步。
 
-一次 pass 会结束当前 repair episode；之后若旧 Archive 证据失效并重新出现相同 failure，它是新的 episode，但原 trajectory 仍保留审计事实。通用 Engine iteration budget 不参与这个产品语义。
+### 损坏状态
 
-## Canonical spec 冲突
-
-若另一个 change 在当前 change 冻结 `base_hash` 后改变了同一 canonical spec，Archive 会停止。不要手改 hash：
-
-1. 重读最新 canonical spec、brief 和拟议完整规格；
-2. 按用户意图改写完整目标规格，必要时先解决一个用户决定；
-3. 运行 `comet native spec rebase <change-name> --summary <摘要>`；
-4. runtime 刷新 operation/hash，把 change 受控重开到 Build，并清除旧验证结论；
-5. 重新实现、在需要时用 `--confirmed` 记录刚确认的决定、重新 Verify 和 Archive。
-
-若 remove 的目标已经被并发 change 删除，rebase 会移除已满足的 remove 意图；其他 remove 会冻结最新 canonical hash 后重新验证。
-
-## 当前工作区内的并行提示
-
-status/Archive 会比较当前 Native root 中可见 change 的 capability、operation、base hash 和声明产物：确定冲突必须先解决；可能重叠也会在归档前阻塞。它不能看到未集成 worktree、远端分支或其他机器，因此不是分布式锁。
-
-`workspace-root-changed` 和 `workspace-inspection-unavailable` 是显式 advisory，只用于解释当前 root 的事实来源，不单独阻止推进或归档。finding 会列出 `native-root-ref`、`project-root-path`、`native-root-path` 等具体漂移组件。Native 默认不读取 Git branch、HEAD 或 worktree changed paths。
-
-不要把任意 `workspace-*` 都当成提示。未知 workspace 完整性 finding 仍按错误处理；Runtime 要求修复 workspace 身份时，先运行只读 doctor，再按报告执行显式 `doctor --repair`。
-
-## Archive 事务
-
-Archive 使用全局锁、staged specs、逐操作事件日志和备份。中断时 canonical 树可能处于事务中间状态，但 journal 会保留未完成事实。
-
-Archive 的 stage、backup、apply 与 rollback copy 都通过受保护句柄读取：打开前后复核源文件、realpath、父目录身份、大小与预期 hash，目标在原子提交前再次检查。它不会因为事前路径包含检查通过，就信任后续路径仍指向同一文件。
-
-write/remove 会先把 canonical 原对象身份和原内容绑定进事务，再原子改名到同目录隔离位并复验；write 使用事务私有 candidate 和无覆盖安装，rollback 也必须先隔离并验证 post 对象，再无覆盖恢复 original。即使并发替换后的内容 hash 恰好相同，只要它已经是另一个文件对象，Runtime 仍会拒绝覆盖并保留现场。
-
-`events.jsonl` 读取有总字节、事件数量和单事件预算。崩溃若只留下最后一个 canonical JSON 事件的可证明前缀，Runtime 会在下一次 append 前按原始 bytes 的 hash/size 做 CAS，并原子重写到最后一个完整事件；中间坏行、完整但非法的尾行、非规范 JSON 尾部或并发改写一律 fail closed。完整但没有末尾换行的事件不会被误删，重复操作按 `type + operationId` 保持 exactly-once。
-
-```text
-comet native doctor <change-name>
-comet native doctor <change-name> --repair --strategy continue
-comet native doctor <change-name> --repair --strategy rollback
-```
-
-- `continue`：从最后一个已完成操作继续，收敛到 committed archive。
-- `rollback`：按逆序恢复 canonical 文件和 active change。
-- Runtime 会先验证已移动的 archive tree、最终 state、受保护 Run、trajectory 事件和完成决定，随后才写 `archive-finalization-started`。标记写入前仍可安全 rollback；标记写入后已经跨越不可回滚边界，只能 continue，避免产生“已完成证据但又恢复为 active”的矛盾状态。
-
-先阅读 doctor 的路径、transaction id 和冲突信息。若 hash 与 journal 两端都不一致，保留所有树并停止自动修复。
-
-## Artifact root 迁移
-
-`root move` 依次经过 `copying`、`ready`、`switched`。配置中的 `pending_root_move` 是恢复事实源；存在时普通 Native 写命令会失败关闭。
-
-- `copying`：旧 root 是当前根，目标 staging 可能不完整。
-- `ready`：staging 已通过逐文件路径、大小和 SHA-256 校验，尚未切换配置。
-- `switched`：配置已指向新 root，旧 root 只有在再次验证两棵树等价、父链与目录身份后，才会先改名到事务 ID 绑定的 sibling quarantine，再复核删除。中断时 continue/rollback 会识别该 quarantine 并确定性收口，不会按旧路径直接递归删除。
-
-使用 doctor 的显式 continue 或 rollback。若两棵树 hash 不一致，不删除任何一棵，并把报告中的两条路径交给用户处理。
-
-## 锁与安全修复
-
-doctor 区分活动锁、可证明陈旧的本机锁和无法判断的远端锁。只在 owner 进程确定不存在且没有未处理事务依赖时删除陈旧锁；不自动破坏活动或未知锁。
-
-锁同时绑定 owner 元数据、锁文件身份和进程内 FIFO。普通 mutation 不会因为看到“看似过期”的时间戳就自动恢复；只有显式 doctor repair 才能执行带身份复验的 takeover，避免旧 owner 在新 owner 获锁后删除新锁而形成 split-brain。
-
-doctor 可以安全清理指向不存在 change 的 selection。它不会自动重写损坏的配置、change YAML、brief、规格或 verification；这些内容必须根据用户意图人工修正后重新检查。
-
-Evidence retention 遵守显式修复边界。默认 doctor 只报告候选；`--repair` 仅删除至少 30 天、每种 evidence kind 最新 32 份之外，并且依赖闭包证明未引用的 active-change 派生 evidence/receipt。
-
-删除按 dependents-before-dependencies 排序，并先改名到同目录唯一 `.gc` quarantine。若在最终删除前中断，后续只读 doctor 报告 `evidence-retention-recovery-required`；显式 repair 仅在原路径不存在、quarantine 内容与身份有效时无覆盖恢复。
-
-出现原文件与 quarantine 冲突、多份 quarantine、归档证据、pending 恢复、缺失依赖、损坏文档、未知目录项、symlink 或其他特殊文件时，推迟清理并失败关闭。
+- 锁由 Runtime 管理；只有 `doctor` 明确给出命令时才修复。
+- config、change、brief、规格或 verification 损坏时，保留原文件并等待 `doctor` 或用户给出恢复来源。
+- 同一个 change 同时出现在 active 和 archive、无法确定文件归属，或无法判断事务进行到哪一步时，保留现场并停止写入。
